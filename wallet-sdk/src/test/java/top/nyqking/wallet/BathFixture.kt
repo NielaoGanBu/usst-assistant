@@ -153,7 +153,7 @@ internal class BathFixture {
     })).also { it.debugLogger = debug::add }
 
     fun connect(timeout: Long = 3_000) = WhxinnaWalletAccess("school", api, store,
-        now = { now }, requestTimeoutMs = timeout).also { clients += it }
+        now = { now }, requestTimeoutMs = timeout).also { clients += it; it.settlePauseMs = 1 }
     val access = connect()
     val login = access.login.value as WalletLogin.Connected
     val control = access.waterFor(login)

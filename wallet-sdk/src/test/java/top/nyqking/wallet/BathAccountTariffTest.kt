@@ -92,18 +92,114 @@ class BathAccountTariffTest {
         assertTrue(data.isEmpty())
     }
 
-    @Test fun finishedHistoryInTheOpenListDoesNotKeepTheWaterOn() = bathTest {
+    @Test fun nothingInTheOpenListKeepsTheWaterOn() = bathTest {
+        current()
+        val running = bill("consuming")
+        val past = """{"order_id":"past","consume_type":"bath","status":"finished"}"""
+        val base = running.dropLast(1)
+        // STOP-ORDERS-1: the row of the running order names some values differently from its bill.
+        for (list in listOf("[]", "[$running]", "[$past,$running]", "[$past]", "[{}]",
+            "[$base,\"net_type\":64}]", "[$base,\"device_id\":\"42\"}]", "[$base,\"cmd\":\"0\"}]",
+            "[${running.replace("consuming", "created")}]", "[${running.replace("\"bath\"", "\"0\"")}]",
+            "[${running.replace(order, "another")},$running]")) {
+            data.clear()
+            calls.clear()
+            active = "[]"
+            detail = running
+            hook = {}
+            val fresh = restored()
+            fresh.start(inspect(fresh)) { true }
+            active = list
+            hook = { if (it == "remote_end_order") detail = bill("finished", "0.14") }
+            fresh.end(fresh.state.value.use!!) { true }
+            assertEquals(list, 1, ends)
+            assertEquals(list, BathStage.FINISHED, fresh.state.value.use?.stage)
+            assertNull(fresh.state.value.problem)
+            assertTrue(data.isEmpty())
+        }
+    }
+
+    @Test fun aStopIsFollowedUntilItsBillIsSettledAndIsSentOnce() = bathTest {
         current()
         detail = bill("consuming")
         begin()
-        val past = """{"order_id":"past","consume_type":"bath","status":"finished"}"""
-        active = "[$past,${detail.replace(order, "another").dropLast(1)},\"device_id\":\"0000043\"}]"
-        control.end(state.use!!) { true }
-        assertEquals(0, ends)
-        control.checkOrder(manual = true)
-        active = "[$past,$detail]"
+        var reads = 0
+        hook = { name ->
+            if (ends > 0 && name == "get_bill_detail_by_id") {
+                reads++
+                if (reads == 3) detail = bill("finished", "null")
+                if (reads == 5) detail = bill("finished", "0.14")
+            }
+        }
         control.end(state.use!!) { true }
         assertEquals(1, ends)
+        assertEquals(BathStage.FINISHED, state.use?.stage)
+        assertEquals(14L, state.use?.feeFen)
+        assertEquals(5, reads)
+    }
+
+    @Test fun aStopWithoutSettlementEndsItsLookupsAndCanBeRepeatedAfterACheck() = bathTest {
+        current()
+        detail = bill("consuming")
+        begin()
+        val before = calls.count { it == "get_bill_detail_by_id" }
+        control.end(state.use!!) { true }
+        assertEquals(BathStage.END_UNKNOWN, state.use?.stage)
+        assertFalse(state.busy)
+        assertEquals(8, calls.count { it == "get_bill_detail_by_id" } - before)
+        control.checkOrder(manual = true)
+        control.end(state.use!!) { true }
+        assertEquals(2, ends)
+    }
+
+    @Test fun leavingThePageEndsTheLookupsButNotTheRecord() = bathTest {
+        current()
+        detail = bill("consuming")
+        begin()
+        var front = true
+        hook = { if (it == "remote_end_order") front = false }
+        val before = calls.count { it == "get_bill_detail_by_id" }
+        control.end(state.use!!) { front }
+        assertEquals(2, calls.count { it == "get_bill_detail_by_id" } - before)
+        assertEquals(BathStage.END_UNKNOWN, state.use?.stage)
+        assertEquals(1, data.size)
+    }
+
+    @Test fun aStopRefusedBecauseTheShowerHadEndedShowsTheBill() = bathTest {
+        current()
+        detail = bill("consuming")
+        begin()
+        val answers = raw
+        raw = { if (it == "remote_end_order") """{"result":false,"msg":"订单已结束"}""" else answers?.invoke(it) }
+        hook = { if (it == "remote_end_order") detail = bill("finished", "0.14") }
+        control.end(state.use!!) { true }
+        assertEquals(BathStage.FINISHED, state.use?.stage)
+        assertNull(state.problem)
+        assertTrue(data.isEmpty())
+    }
+
+    @Test fun aRefusedStopIsReportedUnlessTheBillSaysThatItEnded() = bathTest {
+        current()
+        detail = bill("consuming")
+        begin()
+        val answers = raw
+        raw = { if (it == "remote_end_order") """{"result":false,"msg":"设备繁忙"}""" else answers?.invoke(it) }
+        for (status in listOf("consuming", "created")) {
+            detail = bill("consuming")
+            control.checkOrder(manual = true)
+            hook = { if (it == "remote_end_order") detail = bill(status) }
+            control.end(state.use!!) { true }
+            assertEquals(status, "STOP-REFUSED", state.fault?.code)
+            assertEquals(1, data.size)
+        }
+    }
+
+    @Test fun anUnusableOpenRowNamesTheField() = bathTest {
+        current()
+        active = """[{"order_id":"$order","consume_type":"laundry","status":"consuming"}]"""
+        control.inspect(ref)
+        assertEquals("ORDERS-OTHER-1-DEVICE-TYPE", state.fault?.code)
+        assertEquals(0, starts)
     }
 
     @Test fun anotherOrderDeviceOrTypeOnTheBillIsStillRejected() = bathTest {

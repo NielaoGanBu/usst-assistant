@@ -151,7 +151,7 @@ class BathFaultTest {
         code("START-REPLY-ORDER", BathProblem.UNCONFIRMED) { create = "null" }
         code("START-REPLY-DEVICE", BathProblem.UNCONFIRMED) { create = """{"order_id":"test-order","device_id":"other1"}""" }
         code("START-REPLY-TYPE", BathProblem.UNCONFIRMED) { create = """{"order_id":"test-order","type":"laundry"}""" }
-        code("BILL-MISMATCH", BathProblem.UNCONFIRMED) { detail = record("consuming").replace("test-order", "another") }
+        code("BILL-MISMATCH-ORDER", BathProblem.UNCONFIRMED) { detail = record("consuming").replace("test-order", "another") }
     }
 
     @Test fun aPageThatStaysOpenIsToldWhyNothingWasOrdered() = bathTest {

@@ -225,6 +225,9 @@ class WhxinnaWalletAccess internal constructor(
     /** The stage of the latest water request. The controller serializes its requests. */
     @Volatile internal var waterStep: BathStep? = null
 
+    /** Between two looks at the bill of a shower that was just ended. */
+    internal var settlePauseMs = 1_500L
+
     internal suspend fun <T> waterCall(
         login: WalletLogin.Connected, step: BathStep, request: suspend WhxinnaApi.() -> T,
     ): T {

@@ -221,15 +221,10 @@ class BathControlTest {
         assertEquals(0, ends)
         val use = state.use!!
         active = "[" + detail.replace("test-order", "another") + "]"
+        // The bill of this very order says that water is running, so no list can hide the stop.
         control.end(use) { true }
-        assertEquals(0, ends)
-        assertTrue(state.unresolved)
-        assertEquals(BathProblem.UNCONFIRMED, state.problem)
-        // The bill of this very order says that water is running, so an empty list cannot hide the stop.
-        active = "[]"
-        control.checkOrder(manual = true)
-        control.end(state.use!!) { true }
         assertEquals(1, ends)
+        assertNull(state.problem)
         assertTrue(state.unresolved)
     }
 

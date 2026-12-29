@@ -20,6 +20,15 @@ internal fun ConsumeOrder.matches(mark: WaterMark) = orderId.matches(waterOrderI
     (deviceId.isBlank() || deviceId == mark.device) && reportedType in setOf("", "bath") &&
     sameNetwork(mark) && bleStartCmd.isBlank()
 
+/** Names of the fields that keep a row from being used, for the diagnostic code. Never their values. */
+internal fun ConsumeOrder.oddities(mark: WaterMark?): String = listOfNotNull(
+    "ORDER".takeIf { !orderId.matches(waterOrderId) || !mark?.order.isNullOrEmpty() && orderId != mark?.order },
+    "DEVICE".takeIf { if (mark == null) deviceId.isBlank() else deviceId.isNotBlank() && deviceId != mark.device },
+    "TYPE".takeIf { reportedType != "bath" && (mark == null || reportedType.isNotEmpty()) },
+    "NET".takeIf { if (mark == null) netType != UNREPORTED_NETWORK && netType !in waterNetworks else !sameNetwork(mark) },
+    "BLE".takeIf { bleStartCmd.isNotBlank() },
+).joinToString("") { "-$it" }
+
 internal fun ConsumeOrder.sameNetwork(mark: WaterMark) =
     netType == UNREPORTED_NETWORK || mark.network == UNREPORTED_NETWORK || netType == mark.network
 

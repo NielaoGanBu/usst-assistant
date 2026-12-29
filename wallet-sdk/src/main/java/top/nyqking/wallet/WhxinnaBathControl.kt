@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -139,8 +140,8 @@ internal class WhxinnaBathControl(
         show(BathUse(mark.device, if (mark.ending) BathStage.END_UNKNOWN else BathStage.START_UNKNOWN), mark)
     }
 
-    private fun conflict(orders: Int) = show(BathUse("", BathStage.OTHER), problem = BathProblem.OTHER_ORDER,
-        fault = BathFault("ORDERS-OTHER-$orders"))
+    private fun conflict(orders: Int, detail: String = "") = show(BathUse("", BathStage.OTHER),
+        problem = BathProblem.OTHER_ORDER, fault = BathFault("ORDERS-OTHER-$orders$detail"))
 
     /** Even an empty active list cannot clear a timed-out create or prove that a valve closed. */
     private suspend fun recover(manual: Boolean = false): Boolean {
@@ -172,7 +173,7 @@ internal class WhxinnaBathControl(
         val item = current.singleOrNull()
         if (item == null || !item.recognized() || item.isTerminal ||
             (mark != null && (mark.device != item.deviceId || !item.sameNetwork(mark)))) {
-            conflict(current.size)
+            conflict(current.size, item?.oddities(mark).orEmpty())
             return true
         }
         val recovered = WaterMark(item.deviceId, item.netType.takeIf { it != UNREPORTED_NETWORK }
@@ -207,7 +208,7 @@ internal class WhxinnaBathControl(
         val detail = read(BathStep.BILL) { getConsumeRecordById(mark.order) }
         if (!detail.matches(mark)) {
             unknown(mark)
-            throw BathStop(BathProblem.UNCONFIRMED, "BILL-MISMATCH")
+            throw BathStop(BathProblem.UNCONFIRMED, "BILL-MISMATCH" + detail.oddities(mark))
         }
         val phase = when (detail.status) {
             "consuming" -> if (mark.ending && !manual && mutable.value.use?.canEnd != true) {
@@ -389,16 +390,9 @@ internal class WhxinnaBathControl(
             operation(BathWork.ENDING) {
                 check(journal.read() == mark && mark.order.isNotEmpty() && use.deviceId == mark.device)
                 if (!bill(mark, manual = true).canEnd || !permitted(ticket, foreground)) return@operation
-                // The bill above already shows this order running. Neither an empty list nor finished
-                // history in it may keep the water on. Another open order still needs the person.
-                val active = read(BathStep.ORDERS) { getStaffConsuming() }
-                    .filterNot { it.isTerminal || it.status == "cancelled" }
-                if (active.size > 1 || active.any { !it.matches(mark) || !it.isConsuming }) {
-                    unknown(mark)
-                    failed(BathProblem.UNCONFIRMED, BathFault("STOP-ORDERS-${active.size}"))
-                    return@operation
-                }
-                if (!permitted(ticket, foreground)) return@operation
+                // Its own bill shows this order running, and the request names only this order and its device.
+                // So the list of open orders is not asked: its rows differ from the bill, and no other order
+                // can be ended by this request. Nothing there may keep the water on.
                 val stopping = mark.copy(stops = mark.stops + 1)
                 try {
                     dispatch(BathStep.END, mark, stopping, ticket, foreground) {
@@ -408,16 +402,28 @@ internal class WhxinnaBathControl(
                     if (refusal.refused) {
                         // The water is still running and still billed. Offer the stop button again.
                         withContext(NonCancellable) { journal.replace(stopping, mark) }
-                        bill(mark, manual = true)
+                        // Refused because the shower had already ended is not a failure.
+                        val after = bill(mark, manual = true)
+                        if (after.terminal || after.stage == BathStage.SETTLING) return@operation
                         access.waterStep = BathStep.END
                     }
                     throw refusal
                 }
                 // Never treat the end acknowledgement, or an empty active list, as settlement.
-                bill(stopping)
+                // The valve needs some seconds to report its final volume. Only the bill is read again.
+                var settled = bill(stopping)
+                repeat(SETTLE_READS) {
+                    if (settled.stage != BathStage.END_UNKNOWN && settled.stage != BathStage.SETTLING) return@operation
+                    delay(access.settlePauseMs)
+                    if (!permitted(ticket, foreground)) return@operation
+                    settled = bill(stopping)
+                }
             }
         } finally { mutex.unlock() }
     }
 
-    private companion object { const val QUOTE_TTL = 90_000L }
+    private companion object {
+        const val QUOTE_TTL = 90_000L
+        const val SETTLE_READS = 6
+    }
 }
