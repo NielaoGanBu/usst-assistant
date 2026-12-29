@@ -44,6 +44,7 @@ class BathFaultTest {
         device = "null"
         control.inspect(ref)
         assertEquals(BathProblem.DEVICE, state.problem)
+        assertEquals("DEVICE-DATA", state.fault?.code)
     }
 
     @Test fun anExpiredLoginIsNotANetworkFault() = bathTest {
@@ -118,16 +119,61 @@ class BathFaultTest {
         assertEquals(BathStage.FINISHED, state.use?.stage)
     }
 
-    @Test fun aBareAcknowledgementIsNotAvailabilityWithoutAnIdleRecord() = bathTest {
-        online = "{}"
+    @Test fun everyStartThatStopsHasACode() = bathTest {
         val idle = device
-        hook = { if (it == "refresh_device_status") device = idle.replace(""""consume_status":1,""", "") }
-        begin()
-        assertEquals(BathProblem.INCOMPLETE_STATUS, state.problem)
+        online = "null"
+        suspend fun code(expected: String, problem: BathProblem, change: () -> Unit) {
+            device = idle
+            create = """{"order_id":"test-order","status":"consuming"}"""
+            data.clear()
+            hook = {}
+            val controller = restored()
+            val preview = inspect(controller)
+            change()
+            controller.start(preview) { true }
+            assertEquals(expected, problem to expected, controller.state.value.problem to controller.state.value.fault?.code)
+        }
+        fun afterWake(change: () -> Unit): () -> Unit = { hook = { if (it == "collect_gprs_device_status") change() } }
+        code("DEVICE-S3-C1-A1-R0", BathProblem.OFFLINE, afterWake { device = idle.replace(""""status":1""", """"status":3""") })
+        code("DEVICE-S6-C1-A1-R0", BathProblem.MAINTENANCE, afterWake { device = idle.replace(""""status":1""", """"status":6""") })
+        code("DEVICE-S9-C1-A1-R0", BathProblem.UNAVAILABLE, afterWake { device = idle.replace(""""status":1""", """"status":9""") })
+        code("LIVE-NET", BathProblem.CHANGED, afterWake { device = idle.replace(""""net_type":1""", """"net_type":5""") })
+        code("DEVICE-DATA", BathProblem.DEVICE, afterWake { device = "null" })
+        code("DEVICE-CONNECT", BathProblem.NETWORK, afterWake {
+            hook = { if (it == "get_by_id") throw IOException("lost") } })
+        code("QUOTE-TERMS", BathProblem.CHANGED) { price = price.replace(":6,", ":8,") }
+        code("QUOTE-EXPIRED", BathProblem.CHANGED) { now += 100_000 }
+        code("ORDERS-OTHER-2", BathProblem.OTHER_ORDER) { active = "[$detail,$detail]" }
+        active = "[]"
+        code("STORE-WRITE-IllegalStateException", BathProblem.STORAGE) { persist = false }
+        persist = true
         assertEquals(0, starts)
-        hook = {}
-        device = idle
-        refreshed = device
+        code("START-REPLY-ORDER", BathProblem.UNCONFIRMED) { create = "null" }
+        code("START-REPLY-DEVICE", BathProblem.UNCONFIRMED) { create = """{"order_id":"test-order","device_id":"other1"}""" }
+        code("START-REPLY-TYPE", BathProblem.UNCONFIRMED) { create = """{"order_id":"test-order","type":"laundry"}""" }
+        code("BILL-MISMATCH", BathProblem.UNCONFIRMED) { detail = record("consuming").replace("test-order", "another") }
+    }
+
+    @Test fun aPageThatStaysOpenIsToldWhyNothingWasOrdered() = bathTest {
+        val preview = inspect()
+        var front = true
+        hook = { if (it == "collect_gprs_device_status") front = false }
+        control.start(preview) { front }
+        assertEquals("START-LEFT", state.fault?.code)
+        assertEquals(0, starts)
+    }
+
+    @Test fun aSlowControllerDoesNotUseUpTheTimeThatThePersonTookToDecide() = bathTest {
+        val preview = inspect()
+        now += 80_000
+        hook = { if (it == "collect_gprs_device_status") now += 30_000 }
+        control.start(preview) { true }
+        assertEquals(1, starts)
+    }
+
+    @Test fun aRecordWithoutAStatusIsLeftToTheService() = bathTest {
+        online = "null"
+        device = device.replace(""""consume_status":1,""", "")
         begin()
         assertEquals(1, starts)
         assertEquals(BathStage.ACTIVE, state.use?.stage)

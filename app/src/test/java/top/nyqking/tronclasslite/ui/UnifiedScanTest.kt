@@ -55,9 +55,10 @@ class UnifiedScanTest {
         assertEquals(2, qr.qr.data!!.asJsonObject["x"].asInt)
         assertTrue(classifyScan("https://lms.example/j?p=4~22!3~value") is ScanCode.Attendance)
         assertTrue(classifyScan("/j?p=4~22") is ScanCode.Attendance)
-        val bath = classifyScan("  http://zhuli.whxinna.com/#0000042") as ScanCode.Bath
-        assertEquals("0000042", bath.reference.value)
-        for (s in listOf("https://zhuli.whxinna.com/#0000042", "http://zhuli.whxinna.com.evil/#0000042",
+        for (s in listOf("https://zhuli.whxinna.com/#", "  http://zhuli.whxinna.com/#", "https://zhuli.whxinna.com/?d=")) {
+            assertEquals("0000042", (classifyScan(s + "0000042") as ScanCode.Bath).reference.value)
+        }
+        for (s in listOf("https://zhuli.whxinna.com/#login", "http://zhuli.whxinna.com.evil/#0000042",
             "https://example.org/?id=0000042", "https://kb.nyqking.top/s/#fake", "HTTP://test.example:80/首页",
             "https://学校.example/欢迎", "https://lms.example/j?p=4~0")) assertTrue(s, classifyScan(s) is ScanCode.Web)
     }

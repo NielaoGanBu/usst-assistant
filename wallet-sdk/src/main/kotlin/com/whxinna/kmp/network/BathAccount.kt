@@ -12,6 +12,9 @@ internal data class BathTariff(
     val price: BigDecimal, val per: BigDecimal, val timed: Boolean, val tiers: Int,
 )
 
+/** [only] means that the service lists nothing else, so an order needs no choice of its own. */
+internal data class BathPayment(val balance: Boolean, val only: Boolean)
+
 internal data class BathAccount(val balanceFen: Int?, val coupons: Int, val tariffs: List<BathTariff>) {
     /**
      * The tariff for exactly this type and group. Another group is accepted only when every tariff

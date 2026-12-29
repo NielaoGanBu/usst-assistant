@@ -20,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** A closed MockEngine with an allow-list. It cannot make a network connection. */
 internal class BathFixture {
     val deviceId = "0000042"
-    val ref = checkNotNull(BathReference.parse(" http://zhuli.whxinna.com/#$deviceId"))
+    val ref = checkNotNull(BathReference.parse("https://zhuli.whxinna.com/#$deviceId"))
     val session = WhxinnaSession("fixture", UserInfo(id = "test-user", staffId = "test-staff", staffGroupId = "group"),
         ProjectInfo(serverAddr = "https://project.invalid", projectId = "campus", serverAppid = "test-app",
             projectName = "示例项目", sessionSecret = "fixture"))
@@ -54,6 +54,9 @@ internal class BathFixture {
     /** Empty for older projects, whose tariffs are kept per device. */
     var account = "{}"
     var payChannel: String? = "balance"
+    /** The service generation with account tariffs is not sent a water type. */
+    var orderType: String? = "bath"
+    var network = "1"
     var orderId = "test-order"
     var active = "[]"
     var pending = """{"orders":[]}"""
@@ -87,10 +90,10 @@ internal class BathFixture {
                 assertEquals("1", q["send_to_device"])
                 assertEquals("test-staff", q["staff_id"])
                 assertEquals("consume", q["act"])
-                assertEquals("1", q["net_type"])
+                assertEquals(network, q["net_type"])
                 assertEquals("0", q["port_name"])
             }
-            if (name == "create_order") assertEquals("bath", q["type"])
+            if (name == "create_order") assertEquals(orderType, q["type"])
             if (name != "collect_gprs_device_status") assertNotNull(data.values.singleOrNull())
         }
         hook(name)

@@ -38,21 +38,22 @@ internal data class WaterMark(
     }
 }
 
-internal class WaterStorageFailure : Exception()
+/** [code] says whether reading or writing failed, and the kind of error. Never a stored value. */
+internal class WaterStorageFailure(val code: String) : Exception()
 
 internal class BathJournal(private val store: WhxinnaSessionPersistence, private val owner: WalletId) {
-    suspend fun read(): WaterMark? = disk { store.readWater(owner)?.let(WaterMark::decode) }
+    suspend fun read(): WaterMark? = disk("STORE-READ") { store.readWater(owner)?.let(WaterMark::decode) }
 
-    suspend fun replace(old: WaterMark?, new: WaterMark?) = disk {
+    suspend fun replace(old: WaterMark?, new: WaterMark?) = disk("STORE-WRITE") {
         // Also guards against overlapping wallet instances during activity recreation.
         check(store.replaceWater(owner, old?.encode(), new?.encode()))
     }
 
-    private suspend fun <T> disk(block: () -> T): T = try {
+    private suspend fun <T> disk(code: String, block: () -> T): T = try {
         withContext(Dispatchers.IO) { block() }
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Exception) {
-        throw WaterStorageFailure()
+    } catch (error: Exception) {
+        throw WaterStorageFailure(code + "-" + error.javaClass.simpleName.filter(Char::isLetter).take(40).ifEmpty { "ERROR" })
     }
 }

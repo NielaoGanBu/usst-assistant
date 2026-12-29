@@ -31,7 +31,7 @@ internal fun classifyScan(raw: String): ScanCode {
     if (web != null || !explicitScheme.containsMatchIn(text)) {
         QrRollcallParser.parse(normalized)?.let { return ScanCode.Attendance(it) }
     }
-    // 共用相机只接受厂商七位屏幕码。裸编号、MAC 和宽松的 id 字段只供住理专用入口使用。
+    // 共用相机只接受厂商机身屏幕码（住理域名加设备号）。裸编号、MAC 和宽松的 id 字段只供住理专用入口使用。
     BathReference.display(raw)?.let { return ScanCode.Bath(it) }
     if (web != null && raw.none(Char::isISOControl) && '\\' !in text) {
         val uri = runCatching { URI(normalized) }.getOrNull()

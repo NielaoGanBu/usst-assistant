@@ -37,7 +37,7 @@ class BathCampusUiTest {
     private var front by mutableStateOf(true)
     private var visible by mutableStateOf(true)
     private var resume by mutableIntStateOf(0)
-    private var scanned: String? = "  http://zhuli.whxinna.com/#$id"
+    private var scanned: String? = "https://zhuli.whxinna.com/#$id"
     private var block: BathProblem? = null
     private var failure: BathState? = null
     private var starts = 0

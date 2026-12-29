@@ -12,21 +12,28 @@ class BathReference private constructor(val value: String, val mac: Boolean) {
         private val hardware = Regex("(?i)(?:[a-f0-9]{2}:){5}[a-f0-9]{2}|(?:[a-f0-9]{2}-){5}[a-f0-9]{2}")
         private val names = setOf("deviceid", "deviceno", "devicecode", "mac", "blemac", "devicemac", "id")
         private val unrelated = setOf("rollcallid", "courseid", "activityid", "share", "shareid", "accesscode")
-        private val displayCode = Regex(""" *http://zhuli\.whxinna\.com/#([0-9]{7})""")
+        // The code on the machine is https://zhuli.whxinna.com/#<number>. Older ones use http or ?d=.
+        private val displayCode = Regex(
+            """(?i:https?://(?:(?:alipay|wechat|uc)-)?zhuli\.whxinna\.com)/?(?:#|\?d=)([A-Za-z0-9][A-Za-z0-9_-]{2,63})""")
+        private val labelled = Regex("[A-Fa-f0-9]{12}-([0-9]{3,12})")
         private val jsonKey = Regex(""""(?:\\.|[^"\\])*"\s*:""")
 
         /** Only the unambiguous vendor screen code is eligible for the shared scanner. */
         fun display(raw: String): BathReference? = if (raw.length > 2048) null
-            else displayCode.matchEntire(raw)?.let { BathReference(it.groupValues[1], false) }
+            else displayCode.matchEntire(raw.trim(' '))?.groupValues?.get(1)?.takeIf(::numbered)?.let { BathReference(it, false) }
+
+        /** A device number has a digit and is not a phone number. */
+        private fun numbered(text: String) = serial.matches(text) && text.any(Char::isDigit) &&
+            !text.matches(Regex("1[0-9]{10}"))
 
         fun parse(raw: String): BathReference? = runCatching {
             require(raw.length in 3..2048 && raw.none(Char::isISOControl))
             display(raw)?.let { return it }
             val text = raw.trim()
             if (hardware.matches(text)) return mac(text)
-            if (serial.matches(text) && text.any(Char::isDigit) && !text.matches(Regex("1[0-9]{10}"))) {
-                return BathReference(text, false)
-            }
+            // A label may print the hardware address and the device number together.
+            labelled.matchEntire(text)?.let { return BathReference(it.groupValues[1], false) }
+            if (numbered(text)) return BathReference(text, false)
             val fields = when {
                 text.startsWith("{") -> {
                     val obj = Json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
@@ -64,7 +71,7 @@ class BathReference private constructor(val value: String, val mac: Boolean) {
                 .also { all -> require(all.none { it.first in unrelated }) }
                 .filter { it.first in names }.single()
             if (key.endsWith("mac")) mac(value) else {
-                require(serial.matches(value) && value.any(Char::isDigit) && !value.matches(Regex("1[0-9]{10}")))
+                require(numbered(value))
                 BathReference(value, false)
             }
         }.getOrNull()

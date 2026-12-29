@@ -36,7 +36,7 @@ class BathScanHandoff internal constructor(
     fun needsOrderCheck() = water()?.state?.value?.unresolved == true
 
     fun offer(ref: BathReference): Boolean {
-        if (access.login.value !== login || ref.mac || !ref.value.matches(Regex("[0-9]{7}"))) return false
+        if (access.login.value !== login || ref.mac) return false
         seen = android.os.SystemClock.elapsedRealtime()
         pending = ref
         return true

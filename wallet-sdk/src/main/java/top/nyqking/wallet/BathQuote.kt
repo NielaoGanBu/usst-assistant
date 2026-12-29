@@ -11,11 +11,20 @@ internal class BathQuote(
     private val ruleId: String = "",
     /** Empty when the service lists no payment methods. It then charges the account by its own order. */
     val payChannel: String = "balance",
+    /** Tariffs from the account. That service generation knows the shower from the device itself. */
+    val fromAccount: Boolean = false,
 ) {
-    fun unchanged(next: BathQuote): Boolean = preview.ready && next.preview.ready &&
-        network == next.network && ruleId == next.ruleId && payChannel == next.payChannel && preview.terms == next.preview.terms &&
-        preview.device.id == next.preview.device.id && preview.device.name == next.preview.device.name &&
-        preview.device.location == next.preview.device.location
+    /** What differs from the quote that the person accepted. Null when nothing does. */
+    fun changedIn(next: BathQuote): String? = when {
+        !preview.ready || !next.preview.ready -> "READY"
+        preview.device.id != next.preview.device.id || preview.device.name != next.preview.device.name ||
+            preview.device.location != next.preview.device.location -> "DEVICE"
+        network != next.network -> "NET"
+        ruleId != next.ruleId -> "RULE"
+        payChannel != next.payChannel || fromAccount != next.fromAccount -> "PAY"
+        preview.terms != next.preview.terms -> "TERMS"
+        else -> null
+    }
 }
 
 internal fun DeviceInfo.waterProblem(): BathProblem? = when {
@@ -31,33 +40,37 @@ internal fun DeviceInfo.waterProblem(): BathProblem? = when {
     else -> null
 }
 
-internal fun DeviceInfo.liveProblem(id: String, channel: Int): BathProblem? {
-    // A bare acknowledgement names neither a device nor a state. It permits the same single
-    // read as a partial reply, and is still not evidence that the shower is available.
-    if (deviceId.isBlank() && !statusMalformed && status == 0 && consumeStatus == 0 &&
-        consumeType.isBlank() && waterNetworkUnreported) return BathProblem.INCOMPLETE_STATUS
-    if (deviceId != id) return BathProblem.DEVICE
-    if (consumeType !in setOf("", "bath")) return BathProblem.UNSUPPORTED
-    val problem = waterProblem()
-    if (problem != null && problem != BathProblem.INCOMPLETE_STATUS) return problem
-    // Status-only replies can omit radio metadata. Never accept a different channel.
-    if (!waterNetworkUnreported) {
-        if (waterNetwork() != channel) return BathProblem.UNSUPPORTED
-    }
-    return problem
-}
+/** An answer about exactly this shower that states its condition. Real wake replies are usually empty. */
+internal fun DeviceInfo.describes(id: String) = deviceId == id && statusConfirmed && !statusMalformed &&
+    consumeType in setOf("", "bath") && waterProblem() != BathProblem.UNAVAILABLE
 
-private val DeviceInfo.waterNetworkUnreported: Boolean
-    get() = netType == 0 && primaryConsumeNetType == 0 && netModule.isBlank()
+/**
+ * Whether to ask for water now. Only a stated reason stops the order. Values that the record leaves
+ * out are for the service to judge: it takes or refuses the one order, as with its own application.
+ */
+internal fun DeviceInfo.orderProblem(): BathProblem? = waterProblem().takeUnless { it == BathProblem.INCOMPLETE_STATUS }
 
-/** No implicit "network 1" fallback and no BLE, local commands or alternate transport retry. */
+/** The reported numbers behind a status problem. No device or account value. */
+internal fun DeviceInfo.statusCode(step: String) = step +
+    (if (statusConfirmed) "-S$status-C$consumeStatus" else "-S?") + "-A$appointmentStatus-R$repairStatus"
+
+/**
+ * The channel that the service's own application would order on. A named primary channel comes first.
+ * A device that also has Bluetooth (4) uses its other module. Several modules with NB-IoT (7) use 1.
+ * Orders on 7 itself are not listed as open, so they could not be recovered and are not offered.
+ * No implicit "network 1" fallback, no BLE, local commands or alternate transport retry.
+ */
 internal fun DeviceInfo.waterNetwork(): Int? {
-    val channel = preferredConsumeNetType
-    if (channel !in waterNetworks) return null
-    if (primaryConsumeNetType == 4 && channel !in netModules) return null
-    if (channel != primaryConsumeNetType && channel != netType && channel !in netModules) return null
-    if (netModules.isNotEmpty() && channel !in netModules) return null
-    return channel
+    val modules = netModules
+    val remote = modules.firstOrNull { it != 4 }
+    val channel = when {
+        primaryConsumeNetType != 0 && primaryConsumeNetType != 4 -> primaryConsumeNetType
+        primaryConsumeNetType == 4 || (4 in modules && modules.size > 1) -> remote
+        7 in modules && modules.size > 1 -> 1
+        netType != 0 -> netType
+        else -> modules.singleOrNull()
+    }
+    return channel?.takeIf { it in waterNetworks }
 }
 
 // Like the upstream room finder, ask only for showers in the exact room
@@ -96,11 +109,11 @@ private suspend fun WhxinnaWalletAccess.accountQuote(
     val balance = account.balanceFen ?: return blocked(BathProblem.PAYMENT, "ACCOUNT-BALANCE")
 
     val offered = try {
-        waterCall(login, BathStep.PAYMENT) { offersBathBalance(device.id) }
+        waterCall(login, BathStep.PAYMENT) { bathPayment(device.id) }
     } catch (error: WhxinnaApiException) {
         if (error.refused) null else throw error
     }
-    if (offered == false) return blocked(BathProblem.PAYMENT, "PAY-BALANCE")
+    if (offered?.balance == false) return blocked(BathProblem.PAYMENT, "PAY-BALANCE")
 
     val fen = tariff.price.movePointRight(2)
     val whole = fen.stripTrailingZeros().scale() <= 0
@@ -121,8 +134,10 @@ private suspend fun WhxinnaWalletAccess.accountQuote(
     } else if (waterCall(login, BathStep.PENDING) { queryPendingOrders() }.isNotEmpty()) {
         BathProblem.PENDING_PAY
     } else null
-    return BathQuote(BathPreview(device, terms, block), network,
-        "account-${tariff.deviceType}-${tariff.group}", if (offered == true) "balance" else "")
+    return BathQuote(BathPreview(device, terms, block, block?.let { BathFault("ACCOUNT-${it.name}") }), network,
+        "account-${tariff.deviceType}-${tariff.group}",
+        // Name the balance only where the account could also be charged in another way.
+        payChannel = if (offered != null && !offered.only) "balance" else "", fromAccount = true)
 }
 
 internal suspend fun WhxinnaWalletAccess.quote(
@@ -130,12 +145,12 @@ internal suspend fun WhxinnaWalletAccess.quote(
 ): BathQuote {
     val info = lookupWaterDevice(login, reference)
     val device = describe(info)
-    fun blocked(problem: BathProblem, code: String? = null) =
-        BathQuote(BathPreview(device, block = problem, fault = code?.let { BathFault(it) }))
+    fun blocked(problem: BathProblem, code: String) =
+        BathQuote(BathPreview(device, block = problem, fault = BathFault(code)))
     // A project name is a display label. The authenticated lookup above is scoped
     // by requestProject, which also rejects contradictory IDs before parsing.
     if (!info.projectConfirmed && waterCall(login, BathStep.DEVICE) { currentSession()?.projectInfo?.projectId.isNullOrBlank() }) {
-        return blocked(BathProblem.PROJECT)
+        return blocked(BathProblem.PROJECT, "DEVICE-PROJECT")
     }
     if (info.consumeType.isNotBlank() && info.consumeType != "bath") return blocked(BathProblem.UNSUPPORTED, "DEVICE-TYPE")
     val network = info.waterNetwork() ?: return blocked(BathProblem.UNSUPPORTED,
@@ -144,7 +159,7 @@ internal suspend fun WhxinnaWalletAccess.quote(
     // a device. Require an independent live check after the user confirms.
     when (val cached = info.waterProblem()) {
         null, BathProblem.BUSY, BathProblem.INCOMPLETE_STATUS, BathProblem.OFFLINE -> Unit
-        else -> return blocked(cached)
+        else -> return blocked(cached, info.statusCode("DEVICE"))
     }
 
     val account = bathAccount(login)
@@ -155,12 +170,12 @@ internal suspend fun WhxinnaWalletAccess.quote(
     }
     // A project with only a project ID and its own HTTPS endpoint must
     // independently confirm the exact device in the tariff response.
-    if (!info.projectConfirmed && !rule.echoedDeviceId) return blocked(BathProblem.PROJECT)
-    if (rule.deviceId != device.id) return blocked(BathProblem.PRICE)
-    if (rule.consumeType.isNotBlank() && rule.consumeType != "bath") return blocked(BathProblem.UNSUPPORTED)
+    if (!info.projectConfirmed && !rule.echoedDeviceId) return blocked(BathProblem.PROJECT, "RULE-PROJECT")
+    if (rule.deviceId != device.id) return blocked(BathProblem.PRICE, "RULE-DEVICE")
+    if (rule.consumeType.isNotBlank() && rule.consumeType != "bath") return blocked(BathProblem.UNSUPPORTED, "RULE-TYPE")
     if (info.consumeType.isBlank() && !(info.typeReported && info.deviceType == 0) && !(rule.consumeType == "bath" && rule.echoedDeviceId) &&
         !listedAsBath(login, info)) {
-        return blocked(BathProblem.UNSUPPORTED)
+        return blocked(BathProblem.UNSUPPORTED, "DEVICE-TYPE-${info.deviceType}")
     }
     val unit = when (rule.billingUnit) {
         "元/升", "元/L" -> "升"
@@ -168,20 +183,20 @@ internal suspend fun WhxinnaWalletAccess.quote(
         "元/秒" -> "秒"
         "元/吨" -> "吨"
         "元/次" -> "次"
-        else -> return blocked(BathProblem.PRICE)
+        else -> return blocked(BathProblem.PRICE, "RULE-UNIT")
     }
     if (rule.unitPriceFen <= 0 || rule.preDeductFen < 0 ||
-        rule.minBalanceFen < 0) return blocked(BathProblem.PRICE)
+        rule.minBalanceFen < 0) return blocked(BathProblem.PRICE, "RULE-AMOUNT")
 
     val methods = waterCall(login, BathStep.PAYMENT) { queryPayMethods(device.id, "bath") }
     val method = methods.singleOrNull { it.effectivePayChannel == "balance" }
         ?.takeIf { it.enabled && it.cardNo.isBlank() && it.consumeMode == 0 }
-        ?: return blocked(BathProblem.PAYMENT)
+        ?: return blocked(BathProblem.PAYMENT, "PAY-BALANCE")
     val terms = BathTerms(rule.unitPriceFen, unit, rule.preDeductFen, rule.minBalanceFen, method.balanceFen)
     val block = if (terms.balanceFen < maxOf(terms.minimumFen, terms.preDeductFen, 1)) {
         BathProblem.INSUFFICIENT
     } else if (waterCall(login, BathStep.PENDING) { queryPendingOrders() }.isNotEmpty()) {
         BathProblem.PENDING_PAY
     } else null
-    return BathQuote(BathPreview(device, terms, block), network, rule.id)
+    return BathQuote(BathPreview(device, terms, block, block?.let { BathFault("ACCOUNT-${it.name}") }), network, rule.id)
 }

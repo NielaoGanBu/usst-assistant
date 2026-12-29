@@ -159,7 +159,8 @@ object WhxinnaSigner {
      * If the decoded string is not valid JSON, returns it wrapped as a [JsonPrimitive].
      */
     fun decodeData(data: String): JsonElement {
-        val decoded = decodeBase64UrlUtf8(data)
+        // Some replies carry a plain sentence here instead of Base64. It is a value, not a broken reply.
+        val decoded = try { decodeBase64UrlUtf8(data) } catch (_: IllegalArgumentException) { return JsonPrimitive(data) }
         if (decoded.isEmpty()) return JsonPrimitive("")
         return try {
             json.parseToJsonElement(decoded)

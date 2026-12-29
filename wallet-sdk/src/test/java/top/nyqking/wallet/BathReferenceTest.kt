@@ -7,10 +7,21 @@ import org.junit.Test
 
 class BathReferenceTest {
     private val host = "zhuli.whxinna.com"
-    private val prefix = "http://$host/#"
+    private val prefix = "https://$host/#"
     private val number = "0000042" // synthetic, including leading zeroes
 
-    @Test fun fixedDisplayCodePreservesExactlySevenDigits() {
+    @Test fun theCodeOnTheMachineIsReadWithEitherSchemeAndAnyLength() {
+        for (id in listOf(number, "123456", "12345678", "1234567890", "DEV-0042")) {
+            for (start in listOf("https://$host/#", "http://$host/#", "HTTPS://$host#", "https://alipay-$host/#", "https://$host/?d=")) {
+                assertEquals(start, id, BathReference.display(start + id)?.value)
+                assertEquals(start, id, BathReference.parse(start + id)?.value)
+            }
+        }
+        assertEquals("1234567", BathReference.parse("0a1b2c3d4e5f-1234567")?.value)
+        assertNull(BathReference.display("https://$host/#login"))
+    }
+
+    @Test fun fixedDisplayCodePreservesLeadingZeroes() {
         for (padding in listOf("", " ", "   ")) {
             val reference = checkNotNull(BathReference.parse(padding + prefix + number))
             assertEquals(number, reference.value)
@@ -21,13 +32,13 @@ class BathReferenceTest {
     @Test fun rejectsOtherOriginsMixedIdentifiersFragmentsAndEncodedDigits() {
         for (input in listOf(
             "http://other.whxinna.com/#", "http://$host.example/#", "http://$host@else.invalid/#",
-            "http://user@$host/#", "http://$host:80/#", "http://$host#",
-            "https://$host/#", "http://$host/device/other1#", "http://$host/?id=other1#",
+            "http://user@$host/#", "http://$host:80/#",
+            "http://$host/device/other1#", "http://$host/?id=other1#",
             "http://$host/a/#", "http://$host//#", "http://$host/#/", "http://$host/#%30",
             "https://kb.nyqking.top/s/#", "usstkb://share/#", "\n$prefix", "\t$prefix",
         )) assertNull(BathReference.parse(input + number))
-        for (tail in listOf("", "000042", "00000042", "０００００４２", "000004X", "00000%34%32",
-            " 0000042", "$number ", "$number\r", "$number?deviceId=other1", "$number&x=1", "$number/")) {
+        for (tail in listOf("", "42", "０００００４２", "00000%34%32", "route",
+            " 0000042", "$number\r", "$number?deviceId=other1", "$number&x=1", "$number/")) {
             assertNull(BathReference.parse(prefix + tail))
         }
     }

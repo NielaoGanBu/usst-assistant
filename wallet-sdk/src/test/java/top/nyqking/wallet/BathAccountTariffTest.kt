@@ -24,6 +24,7 @@ class BathAccountTariffTest {
         refreshed = "null"
         methods = "[]"
         payChannel = null
+        orderType = null
         orderId = order
         create = """{"order_id":"$order","status":"created","balance":"12.4900"}"""
         raw = { call ->
@@ -129,15 +130,74 @@ class BathAccountTariffTest {
         val answers = raw!!
         raw = { if (it == "collect_gprs_device_status" || it == "refresh_device_status")
             """{"result":false,"err_msg":"device_busy"}""" else answers(it) }
-        hook = { if (it == "refresh_device_status") device = idle.replace("\"consume_status\":1", "\"consume_status\":2") }
+        hook = { if (it == "collect_gprs_device_status") device = idle.replace("\"consume_status\":1", "\"consume_status\":2") }
         begin()
         assertEquals(0, starts)
         assertEquals(BathProblem.BUSY, state.problem)
+        assertEquals("DEVICE-S0-C2-A0-R0", state.fault?.code)
         assertTrue(data.isEmpty())
         hook = {}
         device = idle
         begin()
         assertEquals(1, starts)
+    }
+
+    @Test fun noAnswerToTheWakeCanStopAnIdleShower() = bathTest {
+        current()
+        detail = bill("consuming")
+        val answers = raw!!
+        // A sentence instead of data is what used to end here, without any code.
+        for (wake in listOf("""{"result":true,"data":null}""", """{"result":true,"data":"设备已唤醒"}""",
+            """{"result":true,"data":"ok!"}""", """{"result":true}""", "<html>", """{"result":false,"msg":"无响应"}""",
+            """{"result":true,"data":{"status":"success"}}""", """{"result":true,"data":{"id":"77","status":3}}""")) {
+            data.clear()
+            calls.clear()
+            raw = { if (it == "collect_gprs_device_status") wake else answers(it) }
+            restored().let { fresh ->
+                fresh.start(inspect(fresh)) { true }
+                assertEquals(wake, BathStage.ACTIVE, fresh.state.value.use?.stage)
+            }
+            assertEquals(wake, 1, starts)
+            assertEquals(1, calls.count { it == "collect_gprs_device_status" })
+            assertFalse("refresh_device_status" in calls)
+        }
+    }
+
+    @Test fun aSoleBalanceIsNotNamedInTheOrder() = bathTest {
+        current()
+        methods = """[{"name":"balance"}]"""
+        detail = bill("consuming")
+        begin()
+        assertEquals(1, starts)
+    }
+
+    @Test fun theOrderUsesTheChannelOfTheServiceApplication() = bathTest {
+        current()
+        detail = bill("consuming")
+        val base = device
+        for ((fields, channel) in listOf(
+            """"net_type":6,"net_module":"4,6","primary_consume_net_type":0""" to "6",
+            """"net_type":4,"net_module":"4,6","primary_consume_net_type":4""" to "6",
+            """"net_type":6,"net_module":"7,6","primary_consume_net_type":null""" to "1",
+            """"net_type":6,"net_module":"5,6"""" to "6",
+            """"net_type":64,"net_module":"4,1","primary_consume_net_type":16""" to "16",
+        )) {
+            data.clear()
+            calls.clear()
+            network = channel
+            device = base.replace(Regex("\"net_type\".*?\"4,1\""), fields.substringBefore(",\"primary"))
+                .replace("\"primary_consume_net_type\":1", "\"primary_consume_net_type\":" +
+                    fields.substringAfter("primary_consume_net_type\":", "0"))
+            restored().let { it.start(inspect(it)) { true } }
+            assertEquals(fields, 1, starts)
+        }
+        data.clear()
+        device = base.replace("\"net_module\":\"4,1\"", "\"net_module\":\"4\"")
+            .replace("\"net_type\":64", "\"net_type\":4").replace("\"primary_consume_net_type\":1", "\"primary_consume_net_type\":0")
+        restored().let {
+            it.inspect(ref)
+            assertEquals("DEVICE-NET-P0-N4-M4", it.state.value.preview?.fault?.code)
+        }
     }
 
     @Test fun hiddenBalanceIsNotReplacedByAnotherPayment() = bathTest {

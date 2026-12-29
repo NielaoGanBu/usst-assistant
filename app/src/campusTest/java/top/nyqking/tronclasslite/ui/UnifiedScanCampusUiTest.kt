@@ -56,7 +56,7 @@ class UnifiedScanCampusUiTest {
     private lateinit var frames: ScanFrames
     private lateinit var deliver: (Any, String?) -> Unit
     private val water = FakeWater()
-    private val display = "  http://zhuli.whxinna.com/#0000042"
+    private val display = "https://zhuli.whxinna.com/#0000042"
     private lateinit var zoom: ScanZoom
     private val camera: QrPreview = { gate, _, scale, callback, fail ->
         DisposableEffect(gate) {

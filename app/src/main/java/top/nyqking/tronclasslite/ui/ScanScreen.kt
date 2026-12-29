@@ -62,7 +62,9 @@ fun ScanScreen(
                 errorMsg = "这是签到或课表分享码，请对准水控设备二维码"
                 return
             }
-            if (onDeviceCode != null) onDeviceCode(BathReference.parse(raw)?.value.orEmpty()) else safeClose()
+            val device = BathReference.parse(raw)
+            if (device == null) errorMsg = "未识别为住理水控码，请对准机器屏幕上的二维码"
+            else if (onDeviceCode != null) onDeviceCode(device.value) else safeClose()
             return
         }
         if (target == ScanTarget.Smart) {

@@ -41,6 +41,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -471,15 +472,15 @@ class WhxinnaApi(
         return parseBathAccount(checkNotNull(data as? JsonObject))
     }
 
-    /** Whether the balance can pay at this device. Null when the service does not list any method. */
-    internal suspend fun offersBathBalance(deviceId: String): Boolean? {
+    /** How this device can be paid for. Null when the service does not list any method. */
+    internal suspend fun bathPayment(deviceId: String): BathPayment? {
         val data = requestProject("/webapi/v1/staff/query_pay_method", linkedMapOf(
             "source" to 1, "staff_id" to session?.userInfo?.effectiveStaffId.orEmpty(),
             "device_id" to deviceId, "consume_type" to "bath",
         ), water = true, scoped = false)
         val methods = extractArray(data, "pay_methods", "rows", "list", "methods").mapNotNull { it as? JsonObject }
         if (methods.isEmpty()) return null
-        return methods.any { it.isUsableBalance() }
+        return BathPayment(balance = methods.any { it.isUsableBalance() }, only = methods.size == 1)
     }
 
     /** `GET /webapi/v1/staff/wallet` (`ht.queryStaffWallet`, `oneCard.DD5-rKuo.js` passes `{id: userInfo.id}`) */
@@ -1235,10 +1236,10 @@ class WhxinnaApi(
         consumeType = obj.str("consume_type", "type"),
         typeReported = (obj["device_type"] as? JsonPrimitive)?.intOrNull != null,
         // Older controllers omit reservation and repair flags when not applicable.
-        // An explicitly malformed field must never look like an absent flag.
+        // An explicitly malformed field must never look like an absent flag. A JSON null is absent.
         statusConfirmed = listOf("status", "consume_status").all { (obj[it] as? JsonPrimitive)?.intOrNull != null },
         statusMalformed = listOf("status", "consume_status", "repair_status", "appointment_status").any {
-            it in obj && (obj[it] as? JsonPrimitive)?.intOrNull == null
+            it in obj && obj[it] !is JsonNull && (obj[it] as? JsonPrimitive)?.intOrNull == null
         },
     )
 

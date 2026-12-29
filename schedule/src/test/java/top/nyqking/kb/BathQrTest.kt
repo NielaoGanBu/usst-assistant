@@ -15,7 +15,7 @@ import top.nyqking.wallet.BathReference
 class BathQrTest {
     @Test fun displayCodeRoundTripPreservesPaddingAndZeroesAndNeverBecomesAShare() {
         val synthetic = "0000042"
-        val payload = "  http://zhuli.whxinna.com/#$synthetic"
+        val payload = "https://zhuli.whxinna.com/#$synthetic"
         val size = 256
         val code = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size)
         repeat(4) {

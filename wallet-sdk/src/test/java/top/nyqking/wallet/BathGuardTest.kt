@@ -29,7 +29,7 @@ class BathGuardTest {
             good.replace(""""status":1""", """"status":99"""),
             good.replace(""""appointment_status":1""", """"appointment_status":2"""),
             good.replace(""""repair_status":0""", """"repair_status":2"""),
-            good.replace(""""appointment_status":1""", """"appointment_status":null"""),
+            good.replace(""""appointment_status":1""", """"appointment_status":"x""""),
             good.replace(""""repair_status":0""", """"repair_status":false"""),
             good.replace(""""net_type":1""", """"net_type":4"""),
             good.replace(""""net_type":1""", """"net_type":99"""),
@@ -55,10 +55,10 @@ class BathGuardTest {
         assertEquals(1, calls.count { it == "collect_gprs_device_status" })
     }
 
-    @Test fun partialStatusUsesOneSameDeviceRefreshOnlyAfterConfirmation() = bathTest {
-        device = device.replace(""""appointment_status":1,""", "").replace(""""status":1,""", "")
+    @Test fun anOldBusyRecordIsRefreshedOnceOnlyAfterConfirmation() = bathTest {
         online = """{"device_id":"$deviceId","status":1}"""
-        refreshed = """{"device_id":"$deviceId","status":"1","consume_status":"1"}"""
+        refreshed = device
+        device = device.replace(""""consume_status":1""", """"consume_status":2""")
         val preview = inspect()
         assertFalse("refresh_device_status" in calls)
         control.start(preview) { true }
@@ -83,8 +83,9 @@ class BathGuardTest {
     }
 
     @Test fun cancellationDuringRefreshPreventsOrdering() = bathTest {
-        online = """{"device_id":"$deviceId"}"""
+        online = "null"
         refreshed = device
+        device = device.replace(""""consume_status":1""", """"consume_status":2""")
         hook = { if (it == "refresh_device_status") control.leave() }
         begin()
         assertTrue("refresh_device_status" in calls)
@@ -92,14 +93,16 @@ class BathGuardTest {
         assertTrue(data.isEmpty())
     }
 
-    @Test fun refreshedStatusMustBeCurrentAndInScope() = bathTest {
-        online = """{"device_id":"$deviceId","status":0}"""
-        for (bad in listOf(device.replace(deviceId, "other1"),
-            device.replace("campus", "other"), device.replace("bath", "washer"),
-            device.replace(""""net_type":1""", """"net_type":5"""))) {
+    @Test fun aRefreshAboutAnotherDeviceCannotFreeABusyShower() = bathTest {
+        online = "null"
+        val idle = device
+        device = idle.replace(""""consume_status":1""", """"consume_status":2""")
+        for (bad in listOf(idle.replace(deviceId, "other1"),
+            idle.replace("campus", "other"), idle.replace("bath", "washer"))) {
             refreshed = bad
             begin()
             assertEquals(0, starts)
+            assertEquals(BathProblem.BUSY, state.problem)
             assertTrue(data.isEmpty())
         }
     }
@@ -112,12 +115,12 @@ class BathGuardTest {
             """"consume_status":2""" to BathProblem.BUSY,
             """"appointment_status":2""" to BathProblem.RESERVED,
             """"repair_status":1""" to BathProblem.REPAIR,
-            """"repair_status":false""" to BathProblem.UNAVAILABLE,
         )) {
             val name = field.substringBefore(':')
             online = device.replace(Regex(name + ":[0-9]"), field)
             begin()
             assertEquals(reason, state.problem)
+            assertTrue(state.fault!!.code.startsWith("LIVE-S"))
             assertEquals(0, starts)
             assertFalse("refresh_device_status" in calls)
         }
@@ -133,7 +136,6 @@ class BathGuardTest {
         controller.start(preview) { true }
         assertEquals(1, starts)
         assertEquals(BathStage.ACTIVE, controller.state.value.use?.stage)
-        assertEquals(2, calls.count { it == "get_by_id" })
     }
 
     @Test fun noProjectRoutingOrEchoStillBlocksWater() = bathTest {
@@ -366,20 +368,19 @@ class BathGuardTest {
         assertEquals(0, starts)
     }
 
-    @Test fun failedProbeOrMismatchedLiveDeviceNeverSubmits() = bathTest {
-        for (bad in listOf(device.replace(deviceId, "other1"),
-            device.replace(""""status":1""", """"status":3"""),
-            device.replace(""""consume_status":1""", """"consume_status":2"""),
-            device.replace(""""net_type":1""", """"net_type":4"""))) {
+    @Test fun aLostWakeIsNotAReasonToRefuseButAStatedOneIs() = bathTest {
+        for (bad in listOf(device.replace(""""status":1""", """"status":3"""),
+            device.replace(""""consume_status":1""", """"consume_status":2"""))) {
             online = bad
             begin()
             assertEquals(0, starts)
         }
+        assertTrue(data.isEmpty())
+        online = null
         hook = { if (it == "collect_gprs_device_status") throw IOException("offline") }
         begin()
-        assertEquals(0, starts)
-        assertEquals(0, ends)
-        assertTrue(data.isEmpty())
+        assertEquals(1, starts)
+        assertEquals(1, calls.count { it == "create_order" })
     }
 
     @Test fun sessionAndProjectMustBeUsableWithoutTransportDowngrade() = bathTest {

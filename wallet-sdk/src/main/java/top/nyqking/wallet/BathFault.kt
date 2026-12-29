@@ -15,6 +15,9 @@ enum class BathStep(val code: String) {
 /** Why a check stopped. [reply] is the service's own sentence. Never a URL, account, order or device value. */
 data class BathFault(val code: String, val reply: String = "")
 
+/** A check of our own that stopped the water flow, with the code that names it. */
+internal class BathStop(val problem: BathProblem, val code: String) : Exception(code)
+
 /** The service understood the request and said no. A lost or malformed answer is never a refusal. */
 internal val WhxinnaApiException.refused: Boolean get() = httpStatus == 200 && !requiresLogout
 

@@ -4,6 +4,7 @@
  */
 package top.nyqking.wallet
 
+import com.whxinna.kmp.model.DeviceInfo
 import com.whxinna.kmp.model.WhxinnaApiException
 import com.whxinna.kmp.network.WhxinnaApi
 import kotlinx.coroutines.CancellationException
@@ -52,22 +53,23 @@ internal class WhxinnaBathControl(
     private suspend fun <T> read(step: BathStep, block: suspend WhxinnaApi.() -> T): T =
         access.waterCall(login, step, block)
 
-    private fun show(use: BathUse?, mark: WaterMark? = null, problem: BathProblem? = null) {
+    private fun show(use: BathUse?, mark: WaterMark? = null, problem: BathProblem? = null, fault: BathFault? = null) {
         quote = null
         shown = mark
         receipt = null
-        mutable.value = BathState(use = use, work = mutable.value.work, problem = problem)
+        mutable.value = BathState(use = use, work = mutable.value.work, problem = problem, fault = fault)
     }
 
-    private fun present(fresh: BathQuote, problem: BathProblem? = null) {
+    private fun present(fresh: BathQuote, problem: BathProblem? = null, fault: BathFault? = null) {
         shown = null
         receipt = null
         quote = fresh
         quotedAt = now()
-        mutable.value = BathState(preview = fresh.preview, work = mutable.value.work, problem = problem)
+        mutable.value = BathState(preview = fresh.preview, work = mutable.value.work, problem = problem, fault = fault)
     }
 
-    private fun failed(problem: BathProblem, fault: BathFault? = null) {
+    /** Every failure names its place. A report without a code cannot be acted on. */
+    private fun failed(problem: BathProblem, fault: BathFault) {
         quote = null
         mutable.value = mutable.value.copy(preview = null, problem = problem, fault = fault)
     }
@@ -85,11 +87,16 @@ internal class WhxinnaBathControl(
             throw cancelled
         } catch (_: WalletOwnerMismatch) {
             shown = null
-            mutable.value = BathState(problem = BathProblem.IDENTITY)
-        } catch (_: WaterStorageFailure) {
-            failed(BathProblem.STORAGE)
-        } catch (_: IllegalArgumentException) {
-            failed(if (mutable.value.unresolved) BathProblem.UNCONFIRMED else BathProblem.DEVICE)
+            mutable.value = BathState(problem = BathProblem.IDENTITY,
+                fault = BathFault(listOfNotNull(access.waterStep?.code, "ACCOUNT").distinct().joinToString("-")))
+        } catch (failure: WaterStorageFailure) {
+            failed(BathProblem.STORAGE, BathFault(failure.code))
+        } catch (stop: BathStop) {
+            failed(stop.problem, BathFault(stop.code))
+        } catch (error: IllegalArgumentException) {
+            // Only the lookup itself can say that a code belongs to no known device.
+            failed(if (access.waterStep == BathStep.DEVICE && !mutable.value.unresolved) BathProblem.DEVICE
+                else BathProblem.UNCONFIRMED, error.bathFault(access.waterStep))
         } catch (error: Exception) {
             failed(error.bathProblem(), error.bathFault(access.waterStep))
         } finally {
@@ -132,7 +139,8 @@ internal class WhxinnaBathControl(
         show(BathUse(mark.device, if (mark.ending) BathStage.END_UNKNOWN else BathStage.START_UNKNOWN), mark)
     }
 
-    private fun conflict() = show(BathUse("", BathStage.OTHER), problem = BathProblem.OTHER_ORDER)
+    private fun conflict(orders: Int) = show(BathUse("", BathStage.OTHER), problem = BathProblem.OTHER_ORDER,
+        fault = BathFault("ORDERS-OTHER-$orders"))
 
     /** Even an empty active list cannot clear a timed-out create or prove that a valve closed. */
     private suspend fun recover(manual: Boolean = false): Boolean {
@@ -164,7 +172,7 @@ internal class WhxinnaBathControl(
         val item = current.singleOrNull()
         if (item == null || !item.recognized() || item.isTerminal ||
             (mark != null && (mark.device != item.deviceId || !item.sameNetwork(mark)))) {
-            conflict()
+            conflict(current.size)
             return true
         }
         val recovered = WaterMark(item.deviceId, item.netType.takeIf { it != UNREPORTED_NETWORK }
@@ -199,7 +207,7 @@ internal class WhxinnaBathControl(
         val detail = read(BathStep.BILL) { getConsumeRecordById(mark.order) }
         if (!detail.matches(mark)) {
             unknown(mark)
-            error("账单归属待核对")
+            throw BathStop(BathProblem.UNCONFIRMED, "BILL-MISMATCH")
         }
         val phase = when (detail.status) {
             "consuming" -> if (mark.ending && !manual && mutable.value.use?.canEnd != true) {
@@ -219,11 +227,23 @@ internal class WhxinnaBathControl(
         return use
     }
 
-    /** Null when the service declined a status request. Losing the connection or the login still stops here. */
-    private suspend fun <T : Any> answered(request: suspend () -> T): T? = try {
+    /**
+     * A status request to the controller. Real services answer it with nothing, a sentence or an error and
+     * still take the order, so no answer is worth stopping for. Only a lost login is.
+     */
+    private suspend fun nudge(request: suspend () -> DeviceInfo): DeviceInfo? = try {
         request()
+    } catch (_: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (lost: WalletOwnerMismatch) {
+        throw lost
     } catch (declined: WhxinnaApiException) {
-        if (declined.refused) null else throw declined
+        if (declined.requiresLogout) throw declined else null
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun permitted(ticket: Long, foreground: () -> Boolean): Boolean {
@@ -248,7 +268,8 @@ internal class WhxinnaBathControl(
         } finally {
             if (!dispatched) {
                 withContext(NonCancellable) { journal.replace(next, previous) }
-                if (previous == null) show(null, problem = BathProblem.CHANGED) else unknown(previous)
+                if (previous == null) show(null, problem = BathProblem.CHANGED,
+                    fault = BathFault("${step.code}-UNSENT")) else unknown(previous)
             }
         }
     }
@@ -265,6 +286,24 @@ internal class WhxinnaBathControl(
         access.waterStep = BathStep.CREATE
     }
 
+    /**
+     * The wake reply decides only when it really describes this shower. Otherwise the device record, read
+     * again now that the controller is awake, does. Busy or offline may be left over from the last shower,
+     * so that is refreshed once. None of this sends a second device command.
+     */
+    private suspend fun unavailable(device: String, network: Int, woken: DeviceInfo?): BathStop? {
+        fun DeviceInfo.verdict(step: String) = orderProblem()?.let { BathStop(it, statusCode(step)) }
+        suspend fun record() = access.lookupWaterDevice(login, checkNotNull(BathReference.parse(device)))
+        if (woken?.describes(device) == true) return woken.verdict("LIVE")
+        val record = record()
+        if (record.waterNetwork() != network) return BathStop(BathProblem.CHANGED, "LIVE-NET")
+        val first = record.verdict("DEVICE") ?: return null
+        if (first.problem != BathProblem.BUSY && first.problem != BathProblem.OFFLINE) return first
+        val refreshed = nudge { access.waterCall(login, BathStep.REFRESH) { refreshDeviceStatus(device) } }
+        if (refreshed?.describes(device) == true) return refreshed.verdict("REFRESH")
+        return record().verdict("DEVICE")
+    }
+
     override suspend fun start(preview: BathPreview, foreground: () -> Boolean) {
         if (!mutex.tryLock()) return
         try {
@@ -275,67 +314,65 @@ internal class WhxinnaBathControl(
             quote = null
             operation(BathWork.STARTING) {
                 mutable.value = mutable.value.copy(preview = null)
-                if (recover() || !permitted(ticket, foreground)) return@operation
+                // Leaving the page cancels quietly. A page that is still open must say why nothing happened.
+                suspend fun left(): Boolean {
+                    if (permitted(ticket, foreground)) return false
+                    if (ticket == generation) failed(BathProblem.CHANGED, BathFault("START-LEFT"))
+                    return true
+                }
+                if (recover() || left()) return@operation
                 val device = preview.device.id
                 val fresh = access.quote(login, checkNotNull(BathReference.parse(device)))
-                if (!permitted(ticket, foreground)) return@operation
+                if (left()) return@operation
                 if (fresh.preview.block != null) {
                     present(fresh)
                     return@operation
                 }
-                if (!accepted.unchanged(fresh) || now() - originalTime !in 0..QUOTE_TTL) {
-                    present(fresh, BathProblem.CHANGED)
+                val confirmedAt = now()
+                val changed = if (confirmedAt - originalTime !in 0..QUOTE_TTL) "EXPIRED" else accepted.changedIn(fresh)
+                if (changed != null) {
+                    present(fresh, BathProblem.CHANGED, BathFault("QUOTE-$changed"))
                     return@operation
                 }
                 // This is the first device-facing request. Never probe a valve while scanning.
                 val network = accepted.network
                 val pay = if (accepted.payChannel.isEmpty()) emptyMap() else mapOf("pay_channel" to accepted.payChannel)
-                // This wakes the controller. Many projects answer it with nothing, or decline it, and
-                // still take the order, so neither says anything about the shower.
-                val online = answered {
+                val woken = nudge {
                     access.waterCall(login, BathStep.PROBE) {
                         collectGprsDeviceStatus(device, login.owner.wallet, network, pay)
                     }
                 }
-                if (!permitted(ticket, foreground)) return@operation
-                var problem = if (online == null) BathProblem.INCOMPLETE_STATUS else online.liveProblem(device, network)
-                if (problem == BathProblem.INCOMPLETE_STATUS) {
-                    // A partial response for this exact device permits one read,
-                    // never a second device command or an order retry.
-                    val refreshed = answered { access.waterCall(login, BathStep.REFRESH) { refreshDeviceStatus(device) } }
-                    if (!permitted(ticket, foreground)) return@operation
-                    if (refreshed != null) problem = refreshed.liveProblem(device, network)
-                }
-                if (problem == BathProblem.INCOMPLETE_STATUS) {
-                    // The device record, read again now that the controller has been woken.
-                    val record = access.lookupWaterDevice(login, checkNotNull(BathReference.parse(device)))
-                    if (!permitted(ticket, foreground)) return@operation
-                    problem = record.liveProblem(device, network)
-                }
-                if (problem != null) {
-                    failed(problem)
-                    return@operation
-                }
-                if (recover() || !permitted(ticket, foreground)) return@operation
+                if (left()) return@operation
+                val stopped = unavailable(device, network, woken)
+                if (left()) return@operation
+                if (stopped != null) throw stopped
+                if (recover() || left()) return@operation
                 val mark = WaterMark(device, network, requestedAt = now())
-                val timely = { foreground() && now() - originalTime in 0..QUOTE_TTL }
+                // The price was read again after the tap. A slow controller must not use up that time twice.
+                val timely = { foreground() && now() - confirmedAt in 0..QUOTE_TTL }
                 val created = try {
                     dispatch(BathStep.CREATE, null, mark, ticket, timely) {
                         createConsumeOrder(mapOf(
                             "device_id" to device, "send_to_device" to 1, "staff_id" to login.owner.wallet,
                             "act" to "consume", "net_type" to network, "port_name" to 0,
-                            "type" to "bath",
-                        ) + pay)
+                        ) + (if (accepted.fromAccount) emptyMap() else mapOf("type" to "bath")) + pay)
                     } ?: return@operation
                 } catch (refusal: WhxinnaApiException) {
                     if (refusal.refused) forgetRefusedStart(mark)
                     throw refusal
                 }
                 // A minimal create response supplies only a lookup key. No inferred status.
-                check(created.orderId.matches(waterOrderId) && created.deviceId == device &&
-                    created.netType == network && created.reportedType in setOf("", "bath") &&
-                    created.bleStartCmd.isBlank())
-                val identified = mark.copy(order = created.orderId)
+                val wrong = when {
+                    !created.orderId.matches(waterOrderId) -> "ORDER"
+                    created.deviceId != device -> "DEVICE"
+                    created.reportedType !in setOf("", "bath") -> "TYPE"
+                    created.bleStartCmd.isNotBlank() -> "BLE"
+                    else -> null
+                }
+                if (wrong != null) throw BathStop(BathProblem.UNCONFIRMED, "START-REPLY-$wrong")
+                val identified = mark.copy(order = created.orderId,
+                    // The order exists. Follow the channel that it reports, or the stop button would be lost.
+                    network = created.netType.takeIf { it in waterNetworks } ?: network)
                 withContext(NonCancellable) { journal.replace(mark, identified) }
                 unknown(identified)
                 bill(identified)
@@ -358,7 +395,7 @@ internal class WhxinnaBathControl(
                     .filterNot { it.isTerminal || it.status == "cancelled" }
                 if (active.size > 1 || active.any { !it.matches(mark) || !it.isConsuming }) {
                     unknown(mark)
-                    failed(BathProblem.UNCONFIRMED)
+                    failed(BathProblem.UNCONFIRMED, BathFault("STOP-ORDERS-${active.size}"))
                     return@operation
                 }
                 if (!permitted(ticket, foreground)) return@operation
