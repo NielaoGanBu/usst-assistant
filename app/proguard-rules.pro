@@ -10,6 +10,8 @@
 # handle CameraX backends, ML Kit JNI, Compose runtime and coroutine internals.
 -keep class top.nyqking.tronclasslite.** extends android.app.Service { public <init>(); }
 -keep class androidx.core.content.FileProvider { public <init>(); }
+# Shizuku instantiates this class by name in a separate shell process.
+-keep class top.nyqking.kb.ShellGuard { public <init>(); }
 -keep class com.google.mlkit.** implements com.google.firebase.components.ComponentRegistrar { public <init>(); }
 -keep class androidx.camera.** implements androidx.camera.core.CameraXConfig$Provider { public <init>(); }
 -keep class * implements kotlinx.coroutines.internal.MainDispatcherFactory { public <init>(); }

@@ -52,6 +52,8 @@ class NextClassTile : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        // 下拉快捷面板时系统会启动本应用，顺便确认静默保活还连着
+        QuietKeeper.connect(applicationContext)
         val tile = qsTile ?: return
         val now = ZonedDateTime.now()
         val schedule = ScheduleStore.load(this)

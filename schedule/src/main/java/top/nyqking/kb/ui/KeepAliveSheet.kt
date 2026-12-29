@@ -182,6 +182,8 @@ fun KeepAliveSheet(
                 }
             }
 
+            QuietKeeperSection(resumeCount, status, onShowToast) { localTick++ }
+
             SettingSwitchRow(
                 title = "常驻通知",
                 subtitle = "在通知栏显示下一节课。开启防漏签时，两项状态会合并显示。",

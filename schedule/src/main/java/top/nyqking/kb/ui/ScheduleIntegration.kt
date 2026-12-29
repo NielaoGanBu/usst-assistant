@@ -35,6 +35,11 @@ internal fun ScheduleAboutSheet(version: String, onDismiss: () -> Unit) {
         Text("课表与教务功能", fontSize = 13.sp, color = colors.muted)
         Spacer(Modifier.height(12.dp))
         Text(license, color = colors.muted, fontSize = 12.sp, lineHeight = 18.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "自动保活的授权使用 Shizuku API，Copyright (c) 2021 RikkaW，同样以上述 MIT License 授权。",
+            color = colors.muted, fontSize = 12.sp, lineHeight = 18.sp,
+        )
         ZhuliAttribution()
     }
 }

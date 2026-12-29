@@ -18,6 +18,8 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+        // Shizuku 守护进程与 App 之间的接口
+        aidl = true
     }
     if (campusUiTests) {
         testOptions.unitTests.isIncludeAndroidResources = true
@@ -50,6 +52,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.webkit:webkit:1.12.1")
+    // 可选的后台保活方式，用户安装并授权 Shizuku 后才会调用。
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.1")
     implementation(platform("androidx.compose:compose-bom:2025.10.00"))
     implementation("androidx.compose.ui:ui")

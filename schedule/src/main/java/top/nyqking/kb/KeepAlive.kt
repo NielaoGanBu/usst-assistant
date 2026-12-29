@@ -35,6 +35,7 @@ import java.time.LocalDateTime
  * 1. 体检：看通知、精确闹钟、电池优化、后台限制这几项是否放行，并一键跳到对应的系统设置页；
  * 2. 兜底：每半小时一次的系统定时任务（JobScheduler），闹钟被吞掉时也能把小组件和提醒补上；
  * 3. 可选的“常驻通知”：开一个低打扰的前台服务，系统基本不会杀它，还能每分钟自检一次。
+ * 用 Shizuku 授权过一次的手机，还有由系统保持连接的静默保活，见 [QuietKeeper]。
  */
 object KeepAlive {
     private const val TAG = "KeepAlive"
@@ -57,12 +58,13 @@ object KeepAlive {
         val serviceEnabled: Boolean,
         val widgetMissedTick: Boolean,
         val hasWidgets: Boolean,
+        val quietKeeper: Boolean = false,
     ) {
         /** 必要的几项都放行了 */
         val essentialsOk: Boolean get() = notifications && exactAlarms && batteryUnrestricted && !backgroundRestricted
 
         /** 0–4：体检卡片上的进度 */
-        val score: Int get() = listOf(notifications, exactAlarms, batteryUnrestricted && !backgroundRestricted, autostartVisited || serviceEnabled).count { it }
+        val score: Int get() = listOf(notifications, exactAlarms, batteryUnrestricted && !backgroundRestricted, autostartVisited || serviceEnabled || quietKeeper).count { it }
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -81,6 +83,7 @@ object KeepAlive {
             serviceEnabled = isServiceEnabled(ctx),
             widgetMissedTick = WidgetHealth.missedTick(ctx),
             hasWidgets = WidgetUpdater.hasAnyWidget(ctx),
+            quietKeeper = QuietKeeper.isEnabled(ctx),
         )
     }
 
@@ -302,6 +305,7 @@ object KeepAlive {
 
     /** 重新约一遍所有闹钟、刷新小组件和上课通知；兜底任务和常驻服务自检时用 */
     internal fun resyncAll(ctx: Context) {
+        QuietKeeper.connect(ctx)
         runCatching { WidgetUpdater.updateAll(ctx) }.onFailure { Log.w(TAG, "widget refresh failed", it) }
         runCatching { ClassReminders.reschedule(ctx) }.onFailure { Log.w(TAG, "reschedule failed", it) }
         runCatching { ClassSession.sync(ctx) }.onFailure { Log.w(TAG, "session sync failed", it) }

@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.1.3 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.1.3/TronClass-Lite-3.1.3.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.2.0 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.2.0/TronClass-Lite-3.2.0.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -61,6 +61,16 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 - 核对项目、设备编号、位置、状态、单价、预扣和余额扣费方式后，点「确认开水」才会发起联网洗浴。无法确认远程能力、计价或余额渠道时，请按现场提示使用按键或官方住理生活。没有启用蓝牙控制或免密签约。
 - 查询或开水失败时，页面会写明原因和住理的回复，并附一个可复制的诊断码。反馈问题时请带上它。
 - **关闭页面不会停水。** 在用水页点「结束用水」，或从住理钱包点「查看并结束」。断网、超时或状态不明时，请核对现场水流和住理账单，避免重复开水。最终费用以已核实的结算账单为准。联网启停与计费尚未在真实浴室设备上验证。
+
+## 后台保活
+
+上课提醒和桌面小组件需要系统允许应用在后台运行。在「设置 → 后台运行与小组件」里可以逐项放行。
+
+装了 [Shizuku](https://shizuku.rikka.app/) 的手机，可以点「自动保活 → 授权并开启」一次完成。授权由系统长期保存，之后停用或卸载 Shizuku、重启手机都不影响：开机会自动启动，被清理或强行停止后由系统重新拉起。
+
+- 自动保活借用系统的「通知使用权」保持运行。应用没有读取通知的代码，并声明排除全部通知类型，Android 12 及以上由系统执行这项限制。
+- 在同一处点「关闭」会立即断开并交还通知使用权，不需要 Shizuku。
+- 部分品牌另有「自启动」开关，仍需手动打开一次。防漏签中断后需要自己重新开启。
 
 ## 隐私与反馈
 

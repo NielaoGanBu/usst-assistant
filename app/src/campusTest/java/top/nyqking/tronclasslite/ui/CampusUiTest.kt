@@ -762,7 +762,8 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("whxinna-kmp", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Copyright (c) 2026 NielaoGanBu", substring = true).assertExists()
         ui.onNodeWithText("Copyright (c) 2026 KazemiyaMione", substring = true).assertExists()
-        ui.onAllNodesWithText("MIT License", substring = true).assertCountEquals(2)
+        ui.onAllNodesWithText("MIT License", substring = true).assertCountEquals(3)
+        ui.onAllNodesWithText("Shizuku API", substring = true).assertCountEquals(1)
     }
 
     @Test fun offlineTabsDoNotExposeClassroomData() {
