@@ -183,15 +183,18 @@ internal fun BathDeviceInfo(device: BathDevice, preview: BathPreview?) {
             Text("设备编号  ${device.id}", color = c.text, style = TabNumStyle, fontSize = 16.sp)
             preview?.terms?.let { terms ->
                 HorizontalDivider(Modifier.padding(vertical = 7.dp), color = c.divider)
-                Text("¥${money(terms.unitPriceFen.toLong())} / ${terms.unit}", color = c.text,
+                Text("¥${terms.exactPrice ?: money(terms.unitPriceFen.toLong())} / ${terms.unit}", color = c.text,
                     style = TabNumStyle, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
                 Text("住理余额扣费  ·  可用 ¥${money(terms.balanceFen.toLong())}", color = c.text, fontSize = 14.sp)
-                Text("预扣 ¥${money(terms.preDeductFen.toLong())}  ·  最低余额 ¥${money(terms.minimumFen.toLong())}",
+                Text(listOfNotNull("预扣 ¥${money(terms.preDeductFen.toLong())}",
+                    terms.minimumFen.takeIf { it > 0 }?.let { "最低余额 ¥${money(it.toLong())}" },
+                ).joinToString("  ·  "), color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
+                if (terms.coupons > 0) Text("账户有 ${terms.coupons} 张券，是否抵扣由住理决定。",
                     color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
             }
         }
     }
-    preview?.block?.let { BathProblemNote(it.hint(), null) }
+    preview?.block?.let { BathProblemNote(it.hint(), preview.fault) }
 }
 
 @Composable

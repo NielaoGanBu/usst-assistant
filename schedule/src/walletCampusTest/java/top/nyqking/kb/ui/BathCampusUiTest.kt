@@ -237,6 +237,27 @@ class BathCampusUiTest {
         assertNull(saved)
     }
 
+    /** Tariffs of the account have no minimum, may use fractions of a fen, and may be covered by coupons. */
+    @Test fun accountTariffIsShownBeforeStartingAndAMissingOneNamesItsCode() {
+        failure = BathState(preview = BathPreview(BathDevice(id, "201", "1号楼 · 2 · 201", "正常"),
+            BathTerms(4, "升", 500, 0, 1749, "0.0355", 2)))
+        render()
+        click("扫码洗浴")
+        await("确认洗浴设备")
+        ui.onNodeWithText("¥0.0355 / 升").assertIsDisplayed()
+        ui.onNodeWithText("预扣 ¥5.00").assertIsDisplayed()
+        ui.onNodeWithText("最低余额", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("账户有 2 张券，是否抵扣由住理决定。").assertIsDisplayed()
+        capture("account-tariff")
+        assertEquals(0, starts)
+        failure = null
+        service.state.value = BathState(preview = BathPreview(BathDevice(id, "201", "", "正常"),
+            block = BathProblem.PRICE, fault = BathFault("RULE-T0-G7-N2")))
+        await("计费规则无法确认")
+        ui.onNodeWithText("诊断码 RULE-T0-G7-N2").assertExists()
+        ui.onNodeWithText("确认开水").assertDoesNotExist()
+    }
+
     /** The page must say which request failed and what the service answered, not only "check your network". */
     @Test fun failedCheckNamesTheReasonAndTheRequestThatFailed() {
         failure = BathState(problem = BathProblem.REJECTED, fault = BathFault("RULE-REFUSED", "该设备未配置计费规则"))

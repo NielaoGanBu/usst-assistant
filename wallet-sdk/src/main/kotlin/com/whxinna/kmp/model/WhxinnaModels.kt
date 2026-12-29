@@ -141,6 +141,7 @@ data class DeviceInfo(
     @kotlinx.serialization.Transient val buildingId: String = "",
     @kotlinx.serialization.Transient val floorId: String = "",
     @kotlinx.serialization.Transient val roomId: String = "",
+    @kotlinx.serialization.Transient val typeReported: Boolean = false,
     @kotlinx.serialization.Transient val statusConfirmed: Boolean = false,
     @kotlinx.serialization.Transient val statusMalformed: Boolean = false,
 ) {

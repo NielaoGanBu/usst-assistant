@@ -6,12 +6,32 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** A row that may be taken over without an earlier local record, so it must name a shower itself. */
 internal fun ConsumeOrder.recognized() = orderId.matches(waterOrderId) &&
     deviceId.matches(Regex("[A-Za-z0-9_-]{1,64}")) && reportedType == "bath" &&
-    netType in waterNetworks && bleStartCmd.isBlank()
+    (netType == UNREPORTED_NETWORK || netType in waterNetworks) && bleStartCmd.isBlank()
 
-internal fun ConsumeOrder.matches(mark: WaterMark) = recognized() && orderId == mark.order &&
-    deviceId == mark.device && netType == mark.network
+/**
+ * The bill of an order this account already holds. The order number identifies it. Real bills often leave
+ * out the device and the network, and refusing those would take the stop button away from running water.
+ * A value that is present must still agree.
+ */
+internal fun ConsumeOrder.matches(mark: WaterMark) = orderId.matches(waterOrderId) && orderId == mark.order &&
+    (deviceId.isBlank() || deviceId == mark.device) && reportedType in setOf("", "bath") &&
+    sameNetwork(mark) && bleStartCmd.isBlank()
+
+internal fun ConsumeOrder.sameNetwork(mark: WaterMark) =
+    netType == UNREPORTED_NETWORK || mark.network == UNREPORTED_NETWORK || netType == mark.network
+
+/** Order lists omit the device. A 32-digit order number is time (14), device (10) and sequence (8). */
+private fun ConsumeOrder.isFor(device: String): Boolean {
+    if (deviceId.isNotBlank()) return deviceId == device
+    if (!orderId.matches(Regex("[0-9]{32}")) || !device.matches(Regex("[0-9]{1,10}"))) return false
+    return orderId.substring(14, 24) == device.padStart(10, '0')
+}
+
+// Coupon, balance, or not stated in the short list.
+private val ownChannels = setOf("", "0", "1", "balance")
 
 internal class RelatedReceipt(val order: String, val time: String, val fee: Long) {
     fun sameAs(other: RelatedReceipt) = order == other.order && time == other.time && fee == other.fee
@@ -33,15 +53,15 @@ internal suspend fun WhxinnaWalletAccess.relatedReceipt(
     val to = billTime.format(start.plusSeconds(30))
     val rows = waterCall(login, BathStep.BILL) { listConsumeRecords(start = from, end = to) }
     val row = rows.singleOrNull() ?: return null
-    if (!row.recognized() || row.deviceId != mark.device || row.netType != mark.network ||
-        row.reportedChannel !in setOf("1", "balance") || row.status != "finished") return null
+    if (!row.isFor(mark.device) || !row.matches(mark.copy(order = row.orderId)) ||
+        row.reportedChannel !in ownChannels || row.status != "finished") return null
     val recorded = row.effectiveCreateAt
     if (recorded !in from..to || recorded.length != from.length ||
         runCatching { billTime.parse(recorded) }.isFailure) return null
     val amount = row.reportedPayFen ?: return null
     val confirmed = waterCall(login, BathStep.BILL) { getConsumeRecordById(row.orderId) }
     if (!confirmed.matches(mark.copy(order = row.orderId)) || confirmed.status != "finished" ||
-        confirmed.reportedChannel !in setOf("1", "balance") || confirmed.effectiveCreateAt != recorded ||
+        confirmed.reportedChannel !in ownChannels || confirmed.effectiveCreateAt != recorded ||
         confirmed.reportedPayFen != amount) return null
     return RelatedReceipt(row.orderId, recorded, amount)
 }

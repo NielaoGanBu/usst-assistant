@@ -118,11 +118,15 @@ class BathFaultTest {
         assertEquals(BathStage.FINISHED, state.use?.stage)
     }
 
-    @Test fun aBareAcknowledgementAllowsOneRefreshButIsNotAvailability() = bathTest {
+    @Test fun aBareAcknowledgementIsNotAvailabilityWithoutAnIdleRecord() = bathTest {
         online = "{}"
+        val idle = device
+        hook = { if (it == "refresh_device_status") device = idle.replace(""""consume_status":1,""", "") }
         begin()
         assertEquals(BathProblem.INCOMPLETE_STATUS, state.problem)
         assertEquals(0, starts)
+        hook = {}
+        device = idle
         refreshed = device
         begin()
         assertEquals(1, starts)

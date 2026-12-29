@@ -461,6 +461,27 @@ class WhxinnaApi(
         return parseChargeRule(obj, deviceId)
     }
 
+    /**
+     * `GET /webapi/v1/staff/get_user_detail_by_id`. The signed-in user's own balance and the tariffs
+     * that apply to them. The per-device tariff route is empty or refused in some projects.
+     */
+    internal suspend fun getBathAccount(): BathAccount {
+        val data = requestProject("/webapi/v1/staff/get_user_detail_by_id",
+            mapOf("id" to session?.userInfo?.id.orEmpty()), water = true, scoped = false)
+        return parseBathAccount(checkNotNull(data as? JsonObject))
+    }
+
+    /** Whether the balance can pay at this device. Null when the service does not list any method. */
+    internal suspend fun offersBathBalance(deviceId: String): Boolean? {
+        val data = requestProject("/webapi/v1/staff/query_pay_method", linkedMapOf(
+            "source" to 1, "staff_id" to session?.userInfo?.effectiveStaffId.orEmpty(),
+            "device_id" to deviceId, "consume_type" to "bath",
+        ), water = true, scoped = false)
+        val methods = extractArray(data, "pay_methods", "rows", "list", "methods").mapNotNull { it as? JsonObject }
+        if (methods.isEmpty()) return null
+        return methods.any { it.isUsableBalance() }
+    }
+
     /** `GET /webapi/v1/staff/wallet` (`ht.queryStaffWallet`, `oneCard.DD5-rKuo.js` passes `{id: userInfo.id}`) */
     suspend fun queryStaffWallet(staffId: String = ""): WalletInfo {
         val effectiveId = staffId.ifBlank { session?.userInfo?.effectiveStaffId.orEmpty() }
@@ -988,6 +1009,8 @@ class WhxinnaApi(
         path: String,
         params: Map<String, Any?>,
         water: Boolean = false,
+        // An account summary carries its own identifiers, not those of a device or an order.
+        scoped: Boolean = water,
     ): JsonElement {
         val activeSession = session
             ?: throw WhxinnaApiException(
@@ -1036,7 +1059,7 @@ class WhxinnaApi(
         val data = parseEnvelope(path, response, verifySignSecret = secretKey.ifBlank { null }, strict = water)
         if (water) {
             check(activeSession === session)
-            data.checkBathScope(activeSession)
+            if (scoped) data.checkBathScope(activeSession)
         }
         return data
     }
@@ -1210,6 +1233,7 @@ class WhxinnaApi(
         waterSupplyTime = obj.str("water_supply_time"),
         groupId = obj.int("group_id"),
         consumeType = obj.str("consume_type", "type"),
+        typeReported = (obj["device_type"] as? JsonPrimitive)?.intOrNull != null,
         // Older controllers omit reservation and repair flags when not applicable.
         // An explicitly malformed field must never look like an absent flag.
         statusConfirmed = listOf("status", "consume_status").all { (obj[it] as? JsonPrimitive)?.intOrNull != null },
@@ -1263,8 +1287,9 @@ class WhxinnaApi(
             status = obj.str("status", "order_status"),
             netType = obj.int("net_type").let { if (it != 0) it else fallbackNetType },
             payChannel = obj.int("pay_channel"),
-            reportedPayFen = obj.explicitFen("pay_money_fen", "pay_money", "consume_money"),
-            reportedType = obj.str("consume_type", "type"),
+            reportedPayFen = obj.billFen(),
+            // Some order rows name only the numeric device type. 0 is the water controller.
+            reportedType = obj.str("consume_type", "type").ifBlank { if (obj.str("device_type") == "0") "bath" else "" },
             reportedChannel = obj.str("pay_channel", "pay_channel_name"),
             payMoneyFen = payMoney,
             amountFen = payMoney,

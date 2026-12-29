@@ -89,6 +89,24 @@ internal fun JsonObject.ruleFen(vararg keys: String): Int {
     return amounts.distinct().singleOrNull() ?: -1
 }
 
+/** Whether this row is the account balance and may be used. A card or a withholding contract is neither. */
+internal fun JsonObject.isUsableBalance(): Boolean {
+    val name = valueOf("name") ?: valueOf("pay_channel_name")
+    if (if (name.isNullOrBlank()) valueOf("pay_channel") !in setOf("1", "balance") else name != "balance") return false
+    return listOfNotNull(this, this["extensions"] as? JsonObject).all {
+        ("enabled" !in it || it.valueOf("enabled") in setOf("true", "1")) &&
+            ("is_hidden" !in it || it.valueOf("is_hidden") in setOf("false", "0")) &&
+            it.valueOf("card_no").isNullOrBlank()
+    }
+}
+
+/** What the order finally cost. Metered water can end on a fraction of a fen, which the bill rounds. */
+internal fun JsonObject.billFen(): Long? {
+    if ("consume_money" !in this) return explicitFen("pay_money_fen", "pay_money")
+    val text = valueOf("consume_money")?.takeIf { it.matches(Regex("[0-9]{1,12}(?:[.][0-9]{1,8})?")) } ?: return null
+    return text.toBigDecimal().movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+}
+
 /** A receipt must report an exact amount. A missing fee cannot fall back to a deposit or estimate. */
 internal fun JsonObject.explicitFen(vararg keys: String): Long? {
     val amounts = keys.filter(::containsKey).map { key ->

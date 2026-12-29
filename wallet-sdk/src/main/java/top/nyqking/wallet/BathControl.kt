@@ -23,6 +23,9 @@ data class BathTerms(
     val preDeductFen: Int,
     val minimumFen: Int,
     val balanceFen: Int,
+    /** The exact price in yuan when it is not a whole number of fen. */
+    val exactPrice: String? = null,
+    val coupons: Int = 0,
 )
 
 // Identity is deliberate. A click captured on an older sheet cannot spend a newly fetched quote.
@@ -30,6 +33,8 @@ class BathPreview(
     val device: BathDevice,
     val terms: BathTerms? = null,
     val block: BathProblem? = null,
+    /** Which reported value caused [block], for a report to the developer. */
+    val fault: BathFault? = null,
 ) {
     val ready get() = terms != null && block == null
 }

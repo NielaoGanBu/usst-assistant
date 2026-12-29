@@ -163,11 +163,12 @@ internal class WhxinnaBathControl(
         }
         val item = current.singleOrNull()
         if (item == null || !item.recognized() || item.isTerminal ||
-            (mark != null && (mark.device != item.deviceId || mark.network != item.netType))) {
+            (mark != null && (mark.device != item.deviceId || !item.sameNetwork(mark)))) {
             conflict()
             return true
         }
-        val recovered = WaterMark(item.deviceId, item.netType, item.orderId)
+        val recovered = WaterMark(item.deviceId, item.netType.takeIf { it != UNREPORTED_NETWORK }
+            ?: mark?.network ?: UNREPORTED_NETWORK, item.orderId)
         journal.replace(mark, recovered)
         unknown(recovered)
         bill(recovered, manual)
@@ -216,6 +217,13 @@ internal class WhxinnaBathControl(
         if (use.terminal) journal.replace(mark, null)
         show(use, mark.takeUnless { use.terminal })
         return use
+    }
+
+    /** Null when the service declined a status request. Losing the connection or the login still stops here. */
+    private suspend fun <T : Any> answered(request: suspend () -> T): T? = try {
+        request()
+    } catch (declined: WhxinnaApiException) {
+        if (declined.refused) null else throw declined
     }
 
     private suspend fun permitted(ticket: Long, foreground: () -> Boolean): Boolean {
@@ -281,17 +289,28 @@ internal class WhxinnaBathControl(
                 }
                 // This is the first device-facing request. Never probe a valve while scanning.
                 val network = accepted.network
-                val online = access.waterCall(login, BathStep.PROBE) {
-                    collectGprsDeviceStatus(device, login.owner.wallet, network, mapOf("pay_channel" to "balance"))
+                val pay = if (accepted.payChannel.isEmpty()) emptyMap() else mapOf("pay_channel" to accepted.payChannel)
+                // This wakes the controller. Many projects answer it with nothing, or decline it, and
+                // still take the order, so neither says anything about the shower.
+                val online = answered {
+                    access.waterCall(login, BathStep.PROBE) {
+                        collectGprsDeviceStatus(device, login.owner.wallet, network, pay)
+                    }
                 }
                 if (!permitted(ticket, foreground)) return@operation
-                var problem = online.liveProblem(device, network)
+                var problem = if (online == null) BathProblem.INCOMPLETE_STATUS else online.liveProblem(device, network)
                 if (problem == BathProblem.INCOMPLETE_STATUS) {
                     // A partial response for this exact device permits one read,
                     // never a second device command or an order retry.
-                    val refreshed = access.waterCall(login, BathStep.REFRESH) { refreshDeviceStatus(device) }
+                    val refreshed = answered { access.waterCall(login, BathStep.REFRESH) { refreshDeviceStatus(device) } }
                     if (!permitted(ticket, foreground)) return@operation
-                    problem = refreshed.liveProblem(device, network)
+                    if (refreshed != null) problem = refreshed.liveProblem(device, network)
+                }
+                if (problem == BathProblem.INCOMPLETE_STATUS) {
+                    // The device record, read again now that the controller has been woken.
+                    val record = access.lookupWaterDevice(login, checkNotNull(BathReference.parse(device)))
+                    if (!permitted(ticket, foreground)) return@operation
+                    problem = record.liveProblem(device, network)
                 }
                 if (problem != null) {
                     failed(problem)
@@ -305,8 +324,8 @@ internal class WhxinnaBathControl(
                         createConsumeOrder(mapOf(
                             "device_id" to device, "send_to_device" to 1, "staff_id" to login.owner.wallet,
                             "act" to "consume", "net_type" to network, "port_name" to 0,
-                            "type" to "bath", "pay_channel" to "balance",
-                        ))
+                            "type" to "bath",
+                        ) + pay)
                     } ?: return@operation
                 } catch (refusal: WhxinnaApiException) {
                     if (refusal.refused) forgetRefusedStart(mark)
@@ -333,8 +352,11 @@ internal class WhxinnaBathControl(
             operation(BathWork.ENDING) {
                 check(journal.read() == mark && mark.order.isNotEmpty() && use.deviceId == mark.device)
                 if (!bill(mark, manual = true).canEnd || !permitted(ticket, foreground)) return@operation
-                val active = read(BathStep.ORDERS) { getStaffConsuming() }.singleOrNull()
-                if (active == null || !active.matches(mark) || !active.isConsuming) {
+                // The bill above already shows this order running. Neither an empty list nor finished
+                // history in it may keep the water on. Another open order still needs the person.
+                val active = read(BathStep.ORDERS) { getStaffConsuming() }
+                    .filterNot { it.isTerminal || it.status == "cancelled" }
+                if (active.size > 1 || active.any { !it.matches(mark) || !it.isConsuming }) {
                     unknown(mark)
                     failed(BathProblem.UNCONFIRMED)
                     return@operation

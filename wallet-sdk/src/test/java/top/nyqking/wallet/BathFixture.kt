@@ -51,6 +51,10 @@ internal class BathFixture {
     var showers = "[]"
     var price = """{"id":"rule","device_id":"$deviceId","unit_price_fen":6,"billing_unit":"元/升","pre_deduct_fen":300,"min_balance_fen":200}"""
     var methods = """{"pay_methods":[{"name":"balance","consume_mode":0,"extensions":{"balance":6.25,"is_hidden":false}},{"name":"alipay_withhold","consume_mode":5}]}"""
+    /** Empty for older projects, whose tariffs are kept per device. */
+    var account = "{}"
+    var payChannel: String? = "balance"
+    var orderId = "test-order"
     var active = "[]"
     var pending = """{"orders":[]}"""
     var history = "[]"
@@ -77,9 +81,9 @@ internal class BathFixture {
         if (name in setOf("collect_gprs_device_status", "create_order", "remote_end_order")) {
             assertEquals(deviceId, q["device_id"])
             if (name == "remote_end_order") {
-                assertEquals("test-order", q["order_id"])
+                assertEquals(orderId, q["order_id"])
             } else {
-                assertEquals("balance", q["pay_channel"])
+                assertEquals(payChannel, q["pay_channel"])
                 assertEquals("1", q["send_to_device"])
                 assertEquals("test-staff", q["staff_id"])
                 assertEquals("consume", q["act"])
@@ -103,6 +107,10 @@ internal class BathFixture {
                 assertEquals("f", q["floor_id"])
                 assertEquals("r", q["room_id"])
                 showers
+            }
+            "staff/get_user_detail_by_id" -> {
+                assertEquals("test-user", q["id"])
+                account
             }
             "device_chargerule/get" -> {
                 assertEquals(deviceId, q["device_id"])
@@ -131,7 +139,7 @@ internal class BathFixture {
             "consume/create_order" -> create
             "consume/remote_end_order" -> end
             "staff/get_bill_detail_by_id" -> {
-                assertEquals("test-order", q["bill_id"])
+                assertEquals(orderId, q["bill_id"])
                 assertEquals("consume", q["use_type"])
                 detail
             }

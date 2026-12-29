@@ -7,6 +7,9 @@ import kotlinx.coroutines.withContext
 internal val waterNetworks = setOf(1, 5, 6, 16, 32, 64, 80)
 internal val waterOrderId = Regex("[A-Za-z0-9._-]{1,128}")
 
+/** The service did not say which network carried the order. */
+internal const val UNREPORTED_NETWORK = 0
+
 /** A recovery reference, never a replayable request. No code, address, credential or payment data. */
 internal data class WaterMark(
     val device: String,
@@ -16,7 +19,8 @@ internal data class WaterMark(
     val requestedAt: Long = 0,
 ) {
     init {
-        require(device.matches(Regex("[A-Za-z0-9_-]{1,64}")) && network in waterNetworks)
+        require(device.matches(Regex("[A-Za-z0-9_-]{1,64}")) &&
+            (network == UNREPORTED_NETWORK || network in waterNetworks))
         require(order.isEmpty() || order.matches(waterOrderId))
         require(stops >= 0 && (stops == 0 || order.isNotEmpty()) && requestedAt >= 0)
     }

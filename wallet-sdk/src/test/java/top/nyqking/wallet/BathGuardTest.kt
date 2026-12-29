@@ -94,7 +94,7 @@ class BathGuardTest {
 
     @Test fun refreshedStatusMustBeCurrentAndInScope() = bathTest {
         online = """{"device_id":"$deviceId","status":0}"""
-        for (bad in listOf("{}", online!!, device.replace(deviceId, "other1"),
+        for (bad in listOf(device.replace(deviceId, "other1"),
             device.replace("campus", "other"), device.replace("bath", "washer"),
             device.replace(""""net_type":1""", """"net_type":5"""))) {
             refreshed = bad
@@ -367,7 +367,7 @@ class BathGuardTest {
     }
 
     @Test fun failedProbeOrMismatchedLiveDeviceNeverSubmits() = bathTest {
-        for (bad in listOf("{}", device.replace(deviceId, "other1"),
+        for (bad in listOf(device.replace(deviceId, "other1"),
             device.replace(""""status":1""", """"status":3"""),
             device.replace(""""consume_status":1""", """"consume_status":2"""),
             device.replace(""""net_type":1""", """"net_type":4"""))) {

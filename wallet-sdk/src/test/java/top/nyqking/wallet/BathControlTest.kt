@@ -50,7 +50,7 @@ class BathControlTest {
         val preview = inspect()
         assertEquals(deviceId, preview.device.id)
         assertEquals(BathTerms(6, "升", 300, 200, 625), preview.terms)
-        assertEquals(listOf("get_staff_consumeing", "get_by_id", "get", "query_pay_method", "query_pending_order"), calls.toList())
+        assertEquals(listOf("get_staff_consumeing", "get_by_id", "get_user_detail_by_id", "get", "query_pay_method", "query_pending_order"), calls.toList())
         assertTrue(data.isEmpty())
         assertNull(access.savedBathId(login.owner))
         assertTrue(debug.all { it == "HTTP 200" })
@@ -220,11 +220,17 @@ class BathControlTest {
         assertEquals(0, starts)
         assertEquals(0, ends)
         val use = state.use!!
-        active = "[]"
+        active = "[" + detail.replace("test-order", "another") + "]"
         control.end(use) { true }
         assertEquals(0, ends)
         assertTrue(state.unresolved)
         assertEquals(BathProblem.UNCONFIRMED, state.problem)
+        // The bill of this very order says that water is running, so an empty list cannot hide the stop.
+        active = "[]"
+        control.checkOrder(manual = true)
+        control.end(state.use!!) { true }
+        assertEquals(1, ends)
+        assertTrue(state.unresolved)
     }
 
     @Test fun newActiveOrderJustBeforeCreationStopsRequest() = bathTest {
@@ -241,7 +247,7 @@ class BathControlTest {
         for (bad in listOf(
             valid.replace("test-order", "another"), valid.replace(deviceId, "other"),
             valid.replace("bath", "laundry"), valid.replace(""""net_type":1""", """"net_type":4"""),
-            valid.replace(""""order_id":"test-order",""", ""), valid.replace(""""consume_type":"bath",""", ""),
+            valid.replace(""""order_id":"test-order",""", ""),
             record("finished", ""","project_id":"other","pay_money_fen":10"""),
             record("finished", ""","staff_id":"another","pay_money_fen":10"""),
             record("finished", ""","bill_id":"another","pay_money_fen":10"""),

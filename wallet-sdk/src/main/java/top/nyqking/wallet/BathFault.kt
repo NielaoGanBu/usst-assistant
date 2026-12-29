@@ -8,7 +8,7 @@ import javax.net.ssl.SSLException
 
 /** One stage of the water flow. The code is shown to the user, so a report names the exact request. */
 enum class BathStep(val code: String) {
-    ORDERS("ORDERS"), DEVICE("DEVICE"), RULE("RULE"), LISTING("ROOM"), PAYMENT("PAY"), PENDING("PENDING"),
+    ORDERS("ORDERS"), DEVICE("DEVICE"), ACCOUNT("ACCOUNT"), RULE("RULE"), LISTING("ROOM"), PAYMENT("PAY"), PENDING("PENDING"),
     PROBE("LIVE"), REFRESH("REFRESH"), CREATE("START"), BILL("BILL"), END("STOP"),
 }
 
