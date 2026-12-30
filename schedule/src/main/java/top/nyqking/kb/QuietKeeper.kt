@@ -1,12 +1,8 @@
 package top.nyqking.kb
 
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
@@ -17,43 +13,20 @@ import androidx.core.app.NotificationManagerCompat
  * 清单里还排除了全部通知类型（Android 12 起由系统执行）。
  */
 class QuietKeeper : NotificationListenerService() {
-    private var lastCheck = 0L
-
-    private val screen = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val now = System.currentTimeMillis()
-            if (now - lastCheck in 0 until 60_000L) return
-            lastCheck = now
-            val app = context.applicationContext
-            // 亮屏时小组件的约定刷新已经错过，就地补上
-            Thread { if (WidgetHealth.missedTick(app)) KeepAlive.resyncAll(app) }.start()
-        }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(screen, filter)
-        }
-    }
-
     override fun onDestroy() {
-        connected = null
-        runCatching { unregisterReceiver(screen) }
+        if (connected === this) connected = null
         super.onDestroy()
     }
 
     override fun onListenerConnected() {
         connected = this
         val app = applicationContext
-        Thread { KeepAlive.onAppStart(app) }.start()
+        // 恢复小组件进程级监听及闹钟，避免本服务、常驻通知和防漏签各注册一套广播。
+        Thread { KeepAlive.onQuietConnected(app) }.start()
     }
 
     override fun onListenerDisconnected() {
-        connected = null
+        if (connected === this) connected = null
     }
 
     companion object {

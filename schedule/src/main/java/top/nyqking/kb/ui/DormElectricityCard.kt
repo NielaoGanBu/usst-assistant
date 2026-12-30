@@ -197,7 +197,7 @@ internal fun rememberDormPanel(
             DormProblem.NO_READINGS -> "宿舍系统暂未返回读数，请稍后再试。"
             DormProblem.INVALID_RESPONSE -> "宿舍系统返回的数据无法核实，请稍后重试。"
             DormProblem.UNREACHABLE -> if (network is DormNetwork.Relay) "无法连接校方认证站，请检查网络后重试。"
-                else if (requestPairing != null) "学校直连失败。请接入校园网后重试，或点上方「校外查询」。"
+                else if (requestPairing != null) "学校直连失败。请接入校园网后重试，或点下方「校外查询」。"
                 else "学校直连失败。请接入校园网后重试，或在电费网络中设置私有接入。"
             DormProblem.VERIFY_STUDENT -> "需要重新同步课表，核实本人学号。"
             DormProblem.DEVICE_CERTIFICATE, DormProblem.RELAY_UNREACHABLE, DormProblem.RELAY_TLS,
@@ -208,7 +208,7 @@ internal fun rememberDormPanel(
             null -> when {
                 last != null -> null
                 network is DormNetwork.Relay -> "通过个人专用连接查询本人的照明与空调余量。"
-                requestPairing != null -> "使用移动网络时，可点上方「校外查询」申请接入。"
+                requestPairing != null -> "使用移动网络时，可点下方「校外查询」申请接入。"
                 else -> "查询本人照明和空调余额。校外可在电费网络中设置私有接入。"
             }
         }
@@ -244,7 +244,7 @@ private val retryableNetworkIssues = setOf(DormProblem.UNREACHABLE, DormProblem.
 private val dormTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CHINA)
 
 @Composable
-internal fun DormElectricityCard(panel: DormPanel, onSignIn: () -> Unit) {
+internal fun DormElectricityCard(panel: DormPanel, networkRow: @Composable () -> Unit = {}, onSignIn: () -> Unit) {
     val colors = LocalKbColors.current
     val shape = RoundedCornerShape(KbShape.card)
     Column(
@@ -278,7 +278,7 @@ internal fun DormElectricityCard(panel: DormPanel, onSignIn: () -> Unit) {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 val measurer = rememberTextMeasurer()
                 val available = with(LocalDensity.current) { ((maxWidth - 25.dp) / 2).roundToPx() }
-                val amountSize = if (maxWidth < 300.dp) 24 else 28
+                var amountSize = 30
                 // 按实际字宽决定能否并排。字体放大或读数很长时整列换行，避免截断数字或单位。
                 fun fits(money: String?, power: String?): Boolean {
                     val amount = measurer.measure(
@@ -288,7 +288,9 @@ internal fun DormElectricityCard(panel: DormPanel, onSignIn: () -> Unit) {
                     val remaining = measurer.measure(powerLabel(power), style = TabNumStyle.copy(fontSize = 13.sp))
                     return maxOf(amount.size.width, remaining.size.width) <= available
                 }
-                if (!fits(values.lightMoney, values.lightPower) || !fits(values.acMoney, values.acPower)) {
+                fun bothFit() = fits(values.lightMoney, values.lightPower) && fits(values.acMoney, values.acPower)
+                if (!bothFit()) amountSize = 24
+                if (!bothFit()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Meter("照明", values.lightMoney, values.lightPower, amountSize)
                         Meter("空调", values.acMoney, values.acPower, amountSize)
@@ -315,6 +317,7 @@ internal fun DormElectricityCard(panel: DormPanel, onSignIn: () -> Unit) {
                 color = if (panel.warning) colors.mustInk else colors.muted, fontSize = 13.sp, lineHeight = 19.sp,
             )
         }
+        networkRow()
     }
 }
 

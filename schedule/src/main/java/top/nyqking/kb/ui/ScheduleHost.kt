@@ -4,7 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Trace
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,10 +36,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,10 +52,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -59,6 +66,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.nyqking.kb.Agenda
@@ -110,10 +118,14 @@ class SchedulePages internal constructor(
     val today: @Composable () -> Unit,
     val week: @Composable () -> Unit,
     val tools: @Composable (onSignIn: () -> Unit) -> Unit,
-    val settings: @Composable (dismiss: () -> Unit) -> Unit,
+    val profile: ScheduleProfile,
+    val dayTitle: String,
+    val dayDescription: String,
+    val weekTitle: String,
+    val weekDescription: String,
+    val resetDate: () -> Unit,
+    val nextClasses: List<Schedule.Slot>,
     val refresh: () -> Unit,
-    val reminders: () -> Unit,
-    val remindersEnabled: Boolean,
     val restore: () -> Unit,
     val importLink: () -> Unit,
     val about: () -> Unit,
@@ -127,6 +139,23 @@ class SchedulePages internal constructor(
 private suspend fun afterDataChanged(app: Context, syncCalendar: Boolean = true) = withContext(Dispatchers.IO) {
     KeepAlive.resyncAll(app)
     if (syncCalendar) CalendarExport.resyncIfEnabled(app)
+}
+
+internal data class LocalSchedule(
+    val saved: ScheduleStore.Saved?,
+    val appearance: AppearanceSettings,
+    val reminders: ClassReminders.Settings,
+    val agenda: List<AgendaItem>,
+)
+
+internal suspend fun readLocalSchedule(context: Context) = withContext(Dispatchers.IO) {
+    Trace.beginSection("USST.readLocalSchedule")
+    try {
+        LocalSchedule(ScheduleStore.read(context), AppearanceStore.load(context),
+            ClassReminders.readSettings(context), Agenda.load(context))
+    } finally {
+        Trace.endSection()
+    }
 }
 
 @Composable
@@ -152,14 +181,39 @@ fun ScheduleHost(
     onNavigateWeek: () -> Unit,
     resumeCount: Int,
     foreground: Boolean,
-    classroomSummary: @Composable () -> Unit,
+    classroomSummary: @Composable (java.time.LocalDate?) -> Unit,
     classroomCourse: (Schedule.Course) -> (() -> Unit)?,
+    deadlines: List<top.nyqking.kb.ClassDeadline> = emptyList(),
+    attendance: (Schedule.Slot, java.time.Instant) -> ClassAttendance? = { _, _ -> null },
+    clock: java.time.Clock? = null,
+    onNavigateDay: () -> Unit = {},
+    onNavigateReminder: (() -> Unit)? = null,
+    campusUnderScanner: Boolean = false,
     content: @Composable (SchedulePages) -> Unit,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
-    var appearance by remember { mutableStateOf(AppearanceStore.load(appContext)) }
+    var saved by remember(enabled) { mutableStateOf<ScheduleStore.Saved?>(null) }
+    var ready by remember(enabled) { mutableStateOf(!enabled) }
+    var appearance by remember(enabled) { mutableStateOf(AppearanceSettings()) }
+    var reminderSettings by remember(enabled) { mutableStateOf(ClassReminders.Settings()) }
+    var agenda by remember(enabled) { mutableStateOf(emptyList<AgendaItem>()) }
+    val lifecycle = (LocalActivity.current as? LifecycleOwner)?.lifecycle
+    val currentResume by rememberUpdatedState(resumeCount)
+    var loadedAtResume by remember(enabled) { mutableIntStateOf(-1) }
+    LaunchedEffect(enabled) {
+        if (!enabled) return@LaunchedEffect
+        // 已恢复的 Activity 新挂载宿主时，ON_RESUME 计数要等下一次重组才传入。
+        val startedAt = if (currentResume == 0 && lifecycle?.currentState == Lifecycle.State.RESUMED) 1 else currentResume
+        val local = readLocalSchedule(appContext)
+        if (saved == null) saved = local.saved
+        appearance = local.appearance
+        reminderSettings = local.reminders
+        agenda = local.agenda
+        loadedAtResume = startedAt
+        ready = true
+    }
     val globalMode = when (themeMode) {
         "dark" -> ThemeMode.DARK
         "oled" -> ThemeMode.OLED
@@ -169,29 +223,18 @@ fun ScheduleHost(
     val onUpdateAppearance: (AppearanceSettings) -> Unit = { updated ->
         appearance = AppearanceStore.save(appContext, updated.copy(themeMode = globalMode))
     }
-    LaunchedEffect(globalMode) {
-        if (appearance.themeMode != globalMode) onUpdateAppearance(appearance)
-    }
-    var saved by remember(enabled) { mutableStateOf<ScheduleStore.Saved?>(null) }
-    var ready by remember(enabled) { mutableStateOf(!enabled) }
-    LaunchedEffect(enabled) {
-        if (enabled) {
-            val cached = withContext(Dispatchers.IO) { ScheduleStore.read(appContext) }
-            if (saved == null) saved = cached
-            ready = true
-        }
+    LaunchedEffect(globalMode, enabled, ready) {
+        if (enabled && ready && appearance.themeMode != globalMode) onUpdateAppearance(appearance)
     }
     var chosenWeek by rememberSaveable { mutableStateOf<Int?>(null) }
     var detailSelection by remember { mutableStateOf<CourseSelection?>(null) }
     var showReminderSheet by remember { mutableStateOf(false) }
-    var reminderSettings by remember { mutableStateOf(ClassReminders.readSettings(appContext)) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var loggingOut by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var scheduleChanges by remember { mutableStateOf<List<ScheduleDiff.Change>?>(null) }
     var showCalendarSheet by remember { mutableStateOf(false) }
     var showHolidaySheet by remember { mutableStateOf(false) }
-    var agenda by remember { mutableStateOf(Agenda.load(appContext)) }
     var showExams by remember { mutableStateOf(false) }
     var showSelection by remember(enabled, classroomProfile) { mutableStateOf(false) }
     // 日程与作业：first 是要编辑的条目，second 是从课程详情带过来的课名
@@ -227,16 +270,27 @@ fun ScheduleHost(
     }
 
     // 回到前台时重读待办：小组件上勾掉的待办要马上反映到今天页
-    LaunchedEffect(resumeCount, enabled) {
-        if (!enabled || resumeCount == 0) return@LaunchedEffect
-        val (latest, hint) = withContext(Dispatchers.IO) {
-            SelectionStore.reconcile(appContext)
-            val missed = WidgetHealth.shouldHint(appContext)
-            KeepAlive.onAppStart(appContext)
-            if (CalendarExport.isSynced(appContext)) CalendarExport.migrateTimeZone(appContext)
-            Agenda.load(appContext) to missed
+    LaunchedEffect(resumeCount, enabled, ready) {
+        if (!enabled || !ready || resumeCount == 0) return@LaunchedEffect
+        // 本轮已在启动快照中读取的日程不用再读。后续返回仍取小组件的最新勾选。
+        if (loadedAtResume != resumeCount) {
+            val before = agenda
+            val latest = withContext(Dispatchers.IO) { Agenda.load(appContext) }
+            if (agenda === before) agenda = latest
+            loadedAtResume = resumeCount
         }
-        agenda = latest
+        val hint = withContext(Dispatchers.IO) {
+            Trace.beginSection("USST.reconcileOnResume")
+            try {
+                SelectionStore.reconcile(appContext)
+                val missed = WidgetHealth.shouldHint(appContext)
+                KeepAlive.onAppStart(appContext)
+                if (CalendarExport.isSynced(appContext)) CalendarExport.migrateTimeZone(appContext)
+                missed
+            } finally {
+                Trace.endSection()
+            }
+        }
         if (hint && keepAliveSheet == null) keepAliveSheet = true
     }
 
@@ -247,7 +301,9 @@ fun ScheduleHost(
         val changed = withContext(Dispatchers.IO) { runCatching { SchoolCalendar.refresh(appContext) }.getOrDefault(false) }
         if (changed && saved?.username == account) {
             // 始终取最新的本机课表，以免联网期间的编辑或退出登录被旧快照覆盖。
-            saved = ScheduleStore.read(appContext)
+            val before = saved
+            val fresh = withContext(Dispatchers.IO) { ScheduleStore.read(appContext) }
+            if (saved === before && fresh?.username == account) saved = fresh
             afterDataChanged(appContext)
         }
     }
@@ -260,17 +316,18 @@ fun ScheduleHost(
     var syncFailure by remember { mutableStateOf<String?>(null) }
 
     // 课表、点名、课件和待办共用一个前台时钟，应用退到后台就停。
-    var currentTime by remember { mutableStateOf(ZonedDateTime.now()) }
+    fun readTime() = if (clock == null) ZonedDateTime.now() else ZonedDateTime.now(clock)
+    var currentTime by remember(clock) { mutableStateOf(readTime()) }
     val now = currentTime.truncatedTo(ChronoUnit.MINUTES)
-    LaunchedEffect(foreground) {
+    LaunchedEffect(foreground, clock) {
         if (!foreground) return@LaunchedEffect
         while (true) {
-            currentTime = ZonedDateTime.now()
+            currentTime = readTime()
             delay(60_000L - System.currentTimeMillis() % 60_000L + 50L)
         }
     }
 
-    DisposableEffect(appContext, foreground) {
+    DisposableEffect(appContext, foreground, clock) {
         if (!foreground) return@DisposableEffect onDispose { }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_CHANGED)
@@ -279,7 +336,7 @@ fun ScheduleHost(
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                currentTime = ZonedDateTime.now()
+                currentTime = readTime()
             }
         }
         ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -330,8 +387,8 @@ fun ScheduleHost(
     }
 
     // 统一认证异步完成后读取已经落盘的快照，不销毁当前分页。
-    LaunchedEffect(sync, enabled) {
-        if (!enabled) return@LaunchedEffect
+    LaunchedEffect(sync, enabled, ready) {
+        if (!enabled || !ready) return@LaunchedEffect
         val update = sync as? CampusSession.Status.Updated ?: return@LaunchedEffect
         if (loggingOut || saved?.savedAt?.toEpochMilli() == update.revision) return@LaunchedEffect
         val next = withContext(Dispatchers.IO) { ScheduleStore.read(appContext) }
@@ -402,7 +459,31 @@ fun ScheduleHost(
             else -> "教务数据待同步"
         },
     ).joinToString(" · ")
-    val alerts = reminderSettings.enabled && ClassReminders.hasNotificationPermission(appContext)
+    val today = now.toLocalDate()
+    var picked by rememberSaveable(enabled, classroomProfile, today) { mutableStateOf<java.time.LocalDate?>(null) }
+    val day = picked ?: today
+    val dayWeek = schedule?.weekOf(day)?.takeIf { it in 1..schedule.maxWeek }
+    val activeWeek = schedule?.let { (chosenWeek ?: dayWeek ?: it.currentDisplayWeek(schoolNow.toLocalDate())).coerceIn(1, it.maxWeek) }
+    val monday = activeWeek?.let { schedule.dateOf(it, 1) }
+    val classCount = remember(schedule, activeWeek) { activeWeek?.let { w -> schedule.weekView(w).items.count { !it.cancelled } } }
+    fun pickDay(date: java.time.LocalDate) {
+        picked = date.takeUnless { it == today }
+        chosenWeek = null
+    }
+    var nextClasses by remember(schedule) { mutableStateOf(emptyList<Schedule.Slot>()) }
+    LaunchedEffect(schedule, now) {
+        if (schedule == null) return@LaunchedEffect
+        nextClasses = withContext(Dispatchers.Default) {
+            schedule.slotsBetween(now.toInstant(), now.plusDays(14).toInstant())
+        }
+    }
+    val health by produceState<KeepAlive.Status?>(null, enabled, resumeCount, keepAliveSheet, showReminderSheet,
+        schedule != null, showingHome) {
+        value = if (enabled && schedule != null) withContext(Dispatchers.IO) { KeepAlive.status(appContext) } else null
+    }
+    val alerts = remember(reminderSettings.enabled, resumeCount) {
+        reminderSettings.enabled && ClassReminders.hasNotificationPermission(appContext)
+    }
 
     CampusPalette(dark, appearance) {
         val colors = LocalKbColors.current
@@ -446,15 +527,17 @@ fun ScheduleHost(
         ) else null
         val dormContent: @Composable (() -> Unit) -> Unit = { onSignIn ->
             if (dorm != null) Column {
-                DormNetworkBar(network, showOffCampus) {
-                    openAutomatic = showOffCampus && network == DormNetwork.Direct
-                    offerPairing = false
-                    networkSheet = true
-                }
-                DormElectricityCard(dorm, onSignIn)
-                Spacer(Modifier.height(8.dp))
+                DormElectricityCard(dorm, onSignIn = onSignIn, networkRow = {
+                    DormNetworkBar(network, showOffCampus) {
+                        openAutomatic = showOffCampus && network == DormNetwork.Direct
+                        offerPairing = false
+                        networkSheet = true
+                    }
+                })
+                Spacer(Modifier.height(12.dp))
                 ZhuliWalletCard(
                     profile = classroomProfile, offline = offlineRestore, demo = demo, visible = showingCampus,
+                    coveredByScanner = campusUnderScanner,
                     resumeCount = resumeCount, onSignIn = onSignIn, onNotice = onShowToast, foreground = foreground,
                     connectivity = connectivity,
                 )
@@ -482,6 +565,15 @@ fun ScheduleHost(
                 onDismiss = { networkSheet = false },
             )
         }
+        fun addTile() {
+            NextClassTile.askToAdd(context, ContextCompat.getMainExecutor(context)) { added ->
+                when (added) {
+                    true -> onShowToast("已添加「下一节课」快捷开关")
+                    false -> Unit
+                    null -> onShowToast("请在系统快捷开关中添加「下一节课」")
+                }
+            }
+        }
         Box(Modifier.fillMaxSize()) {
             content(SchedulePages(
                 ready = ready,
@@ -503,6 +595,18 @@ fun ScheduleHost(
                     enabled && !demo && !offlineRestore && it.profile == classroomProfile && it.student == currentSaved?.username
                 }?.name,
                 error = syncError,
+                dayTitle = when (day) {
+                    today -> "今天"
+                    today.plusDays(1) -> "明天"
+                    today.minusDays(1) -> "昨天"
+                    else -> Schedule.DAY_NAMES[day.dayOfWeek.value]
+                },
+                dayDescription = listOfNotNull(day.withWeekday(), dayWeek?.let { "第 $it 周" }).joinToString(" · "),
+                weekTitle = activeWeek?.let { "第 $it 周" } ?: "周课表",
+                weekDescription = listOfNotNull(monday?.let { "${it.md()} 至 ${it.plusDays(6).md()}" },
+                    classCount?.let { "$it 节课" }).joinToString(" · ").ifEmpty { summary },
+                resetDate = { pickDay(today) },
+                nextClasses = nextClasses,
                 today = {
                     if (currentSaved != null) {
                         TodayScreen(
@@ -511,6 +615,11 @@ fun ScheduleHost(
                             onOpenSlot = { slot -> detailSelection = CourseSelection(slot) },
                             onRefresh = { fetch() },
                             classroomSummary = classroomSummary,
+                            selectedDate = day,
+                            onPickDay = ::pickDay,
+                            deadlines = deadlines,
+                            attendance = { attendance(it, currentTime.toInstant()) },
+                            onFreeRooms = { showFreeRooms = true },
                             agenda = agenda,
                             onOpenExams = { showExams = true },
                             onOpenAgenda = { item -> agendaSheet = item to null },
@@ -521,36 +630,54 @@ fun ScheduleHost(
                         )
                     } else {
                         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                            classroomSummary()
+                            classroomSummary(null)
                             ScheduleStatus(syncing, syncError) { fetch() }
                         }
                     }
                 },
                 week = {
-                    if (currentSaved != null && schedule != null) {
-                        val activeWeek = (chosenWeek ?: schedule.currentDisplayWeek(schoolNow.toLocalDate()))
-                            .coerceIn(1, schedule.maxWeek)
-                        WeekScreen(
-                            schedule = schedule,
-                            week = activeWeek,
-                            now = schoolNow,
-                            onChangeWeek = { chosenWeek = it },
-                            onOpenCourse = { c, w -> detailSelection = CourseSelection(c, w) },
-                            agenda = agenda,
-                            draft = courseDraft,
-                            onAddAt = { slot ->
-                                val d = courseDraft
-                                courseDraft = d?.withActive(slot)
-                                    ?: CourseDraft(slots = listOf(slot), weeks = CourseEditor.defaultWeeks(schedule, schoolNow))
-                            },
-                            onQuickAdd = {
-                                val weeks = CourseEditor.defaultWeeks(schedule, schoolNow)
-                                courseDraft = CourseDraft(slots = listOf(CourseEditor.nextFreeSlot(schedule, schoolNow, weeks)), weeks = weeks)
-                            },
-                            // 面板展开成整页时盖住了整个课表，不用再滚
-                            obscuredFromY = panelTopPx.takeIf { courseDraft?.expanded == false },
-                            freshGroup = freshGroup,
-                        )
+                    if (schedule != null && activeWeek != null) {
+                        val weeks = androidx.compose.foundation.pager.rememberPagerState(initialPage = activeWeek - 1) { schedule.maxWeek }
+                        fun flip(week: Int) {
+                            chosenWeek = week
+                            picked = schedule.dateOf(week, day.dayOfWeek.value)?.takeUnless { it == today }
+                        }
+                        LaunchedEffect(activeWeek) {
+                            if (weeks.currentPage != activeWeek - 1) weeks.animateScrollToPage(activeWeek - 1)
+                        }
+                        val selectWeek by androidx.compose.runtime.rememberUpdatedState(::flip)
+                        LaunchedEffect(weeks) {
+                            androidx.compose.runtime.snapshotFlow { if (weeks.isScrollInProgress) null else weeks.currentPage }
+                                .drop(1).collect { page -> if (page != null) selectWeek(page + 1) }
+                        }
+                        androidx.compose.foundation.pager.HorizontalPager(weeks, Modifier.fillMaxSize(),
+                            userScrollEnabled = courseDraft == null) { page ->
+                            Box(Modifier.fillMaxSize().then(if (weeks.settledPage == page) Modifier else Modifier.clearAndSetSemantics {})) {
+                                WeekScreen(
+                                    schedule = schedule,
+                                    week = page + 1,
+                                    now = schoolNow,
+                                    onChangeWeek = ::flip,
+                                    onPickDay = { pickDay(it); onNavigateDay() },
+                                    dueDates = deadlines.groupingBy { it.due.atZone(now.zone).toLocalDate() }.eachCount(),
+                                    onOpenCourse = { c, w -> detailSelection = CourseSelection(c, w) },
+                                    agenda = agenda,
+                                    draft = courseDraft,
+                                    onAddAt = { slot ->
+                                        val d = courseDraft
+                                        courseDraft = d?.withActive(slot)
+                                            ?: CourseDraft(slots = listOf(slot), weeks = CourseEditor.defaultWeeks(schedule, schoolNow))
+                                    },
+                                    onQuickAdd = {
+                                        val weeks = CourseEditor.defaultWeeks(schedule, schoolNow)
+                                        courseDraft = CourseDraft(slots = listOf(CourseEditor.nextFreeSlot(schedule, schoolNow, weeks)), weeks = weeks)
+                                    },
+                                    // 面板展开成整页时盖住了整个课表，不用再滚
+                                    obscuredFromY = panelTopPx.takeIf { courseDraft?.expanded == false },
+                                    freshGroup = freshGroup,
+                                )
+                            }
+                        }
                     } else ScheduleStatus(syncing, syncError) { fetch() }
                 },
                 tools = { onSignIn ->
@@ -588,35 +715,46 @@ fun ScheduleHost(
                         ScheduleStatus(syncing, syncError) { fetch() }
                     }
                 },
-                settings = { dismiss ->
-                    val health = remember(resumeCount, keepAliveSheet) { KeepAlive.status(appContext) }
-                    ScheduleSettings(
-                        hasData = schedule != null,
-                        alerts = alerts,
-                        backgroundScore = health.score,
-                        dismiss = dismiss,
-                        onRefresh = { fetch() },
-                        onReminders = { showReminderSheet = true },
-                        onBackground = { keepAliveSheet = false },
-                        onAppearance = { showAppearance = true },
-                        onCalendar = { showCalendarSheet = true },
-                        onAddTile = {
-                            NextClassTile.askToAdd(context, ContextCompat.getMainExecutor(context)) { added ->
-                                when (added) {
-                                    true -> onShowToast("已添加「下一节课」快捷开关")
-                                    false -> Unit
-                                    null -> onShowToast("请在系统快捷开关中添加「下一节课」")
-                                }
-                            }
-                        },
-                        onBackup = { showBackup = true },
-                        onPaste = { pasteShare = true },
-                        onAbout = { showAbout = true },
-                    )
-                },
+                profile = ScheduleProfile(
+                    dormStatus = when {
+                        demo -> "演示数据"
+                        dorm == null -> "未知"
+                        offlineRestore || classroomProfile == null -> "未连接"
+                        dorm.busy -> "核验中"
+                        dorm.warning -> if (dorm.action == "学校认证") "需重新验证" else "查询异常"
+                        dorm.snapshot == null -> "尚未读取"
+                        dorm.cached -> "上次读数"
+                        else -> "已读取"
+                    },
+                    studentId = currentSaved?.username?.takeIf { student ->
+                        enabled && !demo && !offlineRestore && academicName?.let {
+                            it.profile == classroomProfile && it.student == student
+                        } == true
+                    },
+                    lastSync = currentSaved?.savedAt,
+                    missing = if (schedule == null) 0 else health?.let { 4 - it.score } ?: 0,
+                    leadMinutes = reminderSettings.leadMinutes.takeIf { alerts },
+                    restricted = health?.essentialsOk == false,
+                    reminderPage = {
+                        ReminderSettingsSheet(
+                            settings = reminderSettings,
+                            onUpdateSettings = {
+                                reminderSettings = it
+                                ClassReminders.saveSettings(appContext, it)
+                            },
+                            onShowToast = onShowToast, onDismiss = {}, embedded = true,
+                        )
+                    },
+                    backgroundPage = {
+                        KeepAliveSheet(resumeCount, false, onShowToast, {}, embedded = true) {
+                            WidgetPreview(schedule, now, ::addTile)
+                        }
+                    },
+                    aboutPage = { SchoolAboutContent() },
+                    onAppearance = { showAppearance = true },
+                    onCalendar = { showCalendarSheet = true },
+                ),
                 refresh = { fetch() },
-                reminders = { showReminderSheet = true },
-                remindersEnabled = alerts,
                 restore = { showBackup = true },
                 importLink = { pasteShare = true },
                 about = { showAbout = true },
@@ -782,8 +920,11 @@ fun ScheduleHost(
                         now = schoolNow,
                         reminderSettings = reminderSettings,
                         onOpenReminders = {
-                            detailSelection = null
-                            showReminderSheet = true
+                            if (onNavigateReminder != null) onNavigateReminder()
+                            else {
+                                detailSelection = null
+                                showReminderSheet = true
+                            }
                         },
                         onSaveMark = { mark ->
                             val updated = runCatching {

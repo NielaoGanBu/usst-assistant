@@ -195,7 +195,7 @@ class ZhuliNativeCampusUiTest {
     }
 
     @Test fun bathCodeRequiresConfirmationAndMoreHasNoExternalActions() {
-        render { accept, _ ->
+        render { accept, _, _ ->
             androidx.compose.runtime.LaunchedEffect(Unit) { accept("https://zhuli.whxinna.com/?deviceId=1234") }
         }
         await("12.34 元")

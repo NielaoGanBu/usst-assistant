@@ -233,7 +233,7 @@ private fun OpeningSwitch(scope: SelectionScope, grade: Grade?, opening: Instant
             Text(SelectionRound.label(opening), color = c.muted, fontSize = 13.sp, style = TabNumStyle)
         }
         Switch(
-            checked = armed, enabled = pending == null,
+            checked = armed, enabled = pending == null, colors = campusSwitchColors(c.dark, c.accent),
             modifier = Modifier.semantics { contentDescription = "开选提醒" },
             onCheckedChange = { checked ->
                 error = null

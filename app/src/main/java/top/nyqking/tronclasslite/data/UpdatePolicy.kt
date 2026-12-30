@@ -15,6 +15,7 @@ data class AppUpdateInfo(
     val publishedAt: String = "",
     val force: Boolean = false,
     val sha256: String = "",
+    val prerelease: Boolean = false,
 )
 
 sealed interface UpdateCheckResult {
@@ -32,6 +33,11 @@ internal object UpdatePolicy {
     const val MAX_MANIFEST = 512 * 1024L
     const val MAX_APK = 128 * 1024 * 1024L
     private val sha256 = Regex("[a-fA-F0-9]{64}")
+    private val stable = Regex("[0-9]+([.][0-9]+){0,3}")
+    private val preview = Regex("((?:0|[1-9][0-9]*)[.](?:0|[1-9][0-9]*)[.](?:0|[1-9][0-9]*))-preview[.]([1-9][0-9]*)")
+
+    fun previewCode(name: String): Int? = preview.matchEntire(name)?.groupValues?.get(2)
+        ?.toIntOrNull()?.takeIf { it < 2_100_000_000 }
 
     fun https(value: String, base: URL? = null): URL {
         val uri = try {
@@ -45,7 +51,10 @@ internal object UpdatePolicy {
         return uri.toURL()
     }
 
-    fun parse(raw: String, source: URL, currentCode: Int, currentName: String): UpdateCheckResult {
+    fun parse(
+        raw: String, source: URL, currentCode: Int, currentName: String,
+        receivePreviews: Boolean = false, applicationId: String = UpdateChannel.PACKAGE,
+    ): UpdateCheckResult {
         val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
             ?: throw ApiException("更新清单不是有效的 JSON 对象")
         val code = root.str("versionCode", "version_code")?.let {
@@ -53,9 +62,22 @@ internal object UpdatePolicy {
         } ?: 0
         val name = root.str("versionName", "version_name", "version", "tag_name", "name")
             ?.removePrefix("v")?.removePrefix("V").orEmpty()
-        if (name.length > 100 || (code == 0 &&
-                (!name.matches(Regex("[0-9]+([.][0-9]+){0,3}")) || name.split('.').any { it.toIntOrNull() == null }))
-        ) throw ApiException("更新清单版本信息无效")
+        if (name.length > 100 || (name.isBlank() && code == 0)) throw ApiException("更新清单版本信息无效")
+        val packageName = root.str("applicationId", "packageName")
+        if (packageName != null && packageName != applicationId) throw ApiException("更新清单与当前应用包名不符")
+        if (root.has("draft") && root.str("draft") != "false") throw ApiException("不能安装发布草稿")
+        val prerelease = root.str("prerelease") == "true"
+        if (root.has("prerelease") && !prerelease && root.str("prerelease") != "false") {
+            throw ApiException("更新清单发布状态无效")
+        }
+        if (prerelease) {
+            if (!receivePreviews) throw ApiException("当前更新源只提供测试版，已关闭接收")
+            if (packageName != applicationId || previewCode(name) != code) {
+                throw ApiException("该测试版与当前安装不兼容")
+            }
+        } else if (name.isNotEmpty() && (!stable.matches(name) || name.split('.').any { it.toIntOrNull() == null })) {
+            throw ApiException("更新清单没有可用的正式版本")
+        }
 
         val newer = if (code > 0) code > currentCode else compareSemver(name, currentName) > 0
         if (!newer) return UpdateCheckResult.UpToDate(currentName, currentCode, name.ifBlank { null })
@@ -83,7 +105,8 @@ internal object UpdatePolicy {
                 sha256 = digest(expected.orEmpty()),
                 changelog = root.str("changelog", "release_notes", "notes", "body").orEmpty(),
                 publishedAt = root.str("publishedAt", "published_at", "date").orEmpty().take(10),
-                force = root.str("force").toBoolean() || root.str("force_update").toBoolean(),
+                force = !prerelease && (root.str("force").toBoolean() || root.str("force_update").toBoolean()),
+                prerelease = prerelease,
             )
         )
     }
@@ -134,7 +157,9 @@ internal object UpdatePolicy {
         if (installedPackage != apkPackage || installedSigners.isEmpty() || installedSigners != apkSigners) {
             throw ApiException("安装包与当前应用的包名或签名不一致")
         }
-        if (apkCode <= currentCode || (info.versionCode > 0 && info.versionCode.toLong() != apkCode) ||
+        if (info.prerelease && previewCode(apkName.orEmpty()) != info.versionCode ||
+            !info.prerelease && info.versionName.isBlank() && !stable.matches(apkName.orEmpty()) ||
+            apkCode <= currentCode || (info.versionCode > 0 && info.versionCode.toLong() != apkCode) ||
             (info.versionName.isNotBlank() && info.versionName != apkName)
         ) throw ApiException("安装包版本不符合本次升级")
     }
@@ -142,7 +167,9 @@ internal object UpdatePolicy {
     private fun compareSemver(remote: String, current: String): Int {
         val rParts = remote.trim().removePrefix("v").removePrefix("V")
             .split('.', '-', '_').mapNotNull { it.toIntOrNull() }
-        val cParts = current.trim().removePrefix("v").removePrefix("V")
+        // A stable release with the same numeric base follows its previews.
+        val installed = current.trim().removePrefix("v").removePrefix("V")
+        val cParts = (preview.matchEntire(installed)?.groupValues?.get(1) ?: installed)
             .split('.', '-', '_').mapNotNull { it.toIntOrNull() }
         val maxLen = maxOf(rParts.size, cParts.size)
         for (i in 0 until maxLen) {
@@ -150,6 +177,6 @@ internal object UpdatePolicy {
             val cv = cParts.getOrElse(i) { 0 }
             if (rv != cv) return rv.compareTo(cv)
         }
-        return 0
+        return if (previewCode(installed) != null) 1 else 0
     }
 }

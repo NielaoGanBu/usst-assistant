@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,18 +33,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,10 +52,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import top.nyqking.kb.ui.CampusModalBottomSheet
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.HomeworkDetail
@@ -70,6 +75,8 @@ fun ActivityDetailScreen(
     courseId: Long,
     courseName: String,
     initialActivity: ActivityItem? = null,
+    loadActivity: suspend (Long, String) -> ActivityItem = app.api::activityDetail,
+    loadHomework: suspend (Long, String) -> HomeworkDetail = app.api::homeworkDetail,
     onBack: () -> Unit,
 ) {
     val p = LocalLiteColors.current
@@ -88,12 +95,13 @@ fun ActivityDetailScreen(
     fun load() {
         loading = true
         errorMsg = null
+        homework = null
         scope.launch {
             runCatching {
-                val act = app.api.activityDetail(activityId, courseName)
+                val act = loadActivity(activityId, courseName)
                 activity = act
                 if (act.type == "homework" && !act.isLocked) {
-                    homework = app.api.homeworkDetail(activityId, courseName)
+                    homework = loadHomework(activityId, courseName).also { activity = it.activity }
                 }
             }.onFailure {
                 errorMsg = it.message ?: "加载失败"
@@ -109,9 +117,10 @@ fun ActivityDetailScreen(
             .fillMaxSize()
             .background(p.canvas),
     ) {
-        GlassTopBar(
-            title = activity?.title ?: "活动详情",
-            subtitle = courseName,
+        val parent = app.parentLabel()
+        DetailTopBar(
+            parent = parent,
+            title = if (activity?.type == "homework") "作业详情" else "活动详情",
             onBack = onBack,
             actions = {
                 GlassIconButton(icon = LiteIcon.Refresh, spinning = loading, onClick = { load() })
@@ -130,7 +139,7 @@ fun ActivityDetailScreen(
             )
         } else {
             val act = activity!!
-            val rem = remember(act.deadline, minuteClock()) { Fmt.remaining(act.deadline) }
+            val rem = Fmt.remaining(act.deadline, minuteClock(), compact = true)
             val drafts = homework?.submissions?.filter { it.isDraft }.orEmpty()
             val formal = homework?.submissions?.filter { !it.isDraft }.orEmpty()
 
@@ -142,7 +151,7 @@ fun ActivityDetailScreen(
                 hw != null && !hw.canSubmitInApp -> "已达到提交次数限制或不允许重交"
                 else -> null
             }
-            val canSubmit = act.type == "homework" && !act.isLocked && blockReason == null
+            val canSubmit = act.type == "homework" && hw?.canSubmitInApp == true && blockReason == null
             LiteElasticOverscrollBox(
                 modifier = Modifier
                     .weight(1f)
@@ -154,25 +163,28 @@ fun ActivityDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "head") {
-                        Column(Modifier.padding(horizontal = 4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GlassBadge(Fmt.activityTypeLabel(act.type), p.primary, p.primarySoft)
-                                if (act.isClosed) GlassBadge("已关闭", p.ink2, p.cardAlt)
-                                else if (rem != null) DeadlineBadge(rem)
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Text(act.title, style = MaterialTheme.typography.headlineSmall, color = p.ink)
-                            if (!act.deadline.isNullOrBlank()) {
-                                val color = if (rem?.overdue == true && !act.isClosed) p.signal else p.ink2
-                                Spacer(Modifier.height(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    LiteIconView(LiteIcon.Clock, color, size = 16.dp)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("截止时间：${Fmt.fullDateTime(act.deadline)}", style = MaterialTheme.typography.bodySmall, color = color)
+                        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(act.title, fontSize = 26.sp, lineHeight = 34.sp, color = p.ink, fontWeight = FontWeight.Bold)
+                            Text(listOf(courseName.takeUnless { it == parent }.orEmpty(), Fmt.activityTypeLabel(act.type)).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+                        }
+                    }
+                    if (!act.deadline.isNullOrBlank() || act.isClosed) item(key = "deadline") {
+                        GlassCard {
+                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("截止时间", color = p.ink2, fontSize = 13.sp)
+                                    Text(if (act.deadline.isNullOrBlank()) "未指定" else Fmt.fullDateTime(act.deadline),
+                                        color = p.ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
                                 }
+                                if (act.isClosed || rem != null) Text(if (act.isClosed) "已关闭" else rem?.text.orEmpty(),
+                                    color = if (!act.isClosed && (rem?.overdue == true || rem?.urgent == true)) p.signal else p.ink2,
+                                    modifier = Modifier.weight(.8f, fill = false), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
+                    if (act.type == "homework") item(key = "requirements") { SectionLabel("要求与附件") }
                     item(key = "description") {
                         GlassCard {
                             Column(Modifier.fillMaxWidth().padding(18.dp)) {
@@ -208,7 +220,22 @@ fun ActivityDetailScreen(
                         }
                     }
 
-                    if (act.type == "homework" && !act.isLocked) {
+                    if (errorMsg != null) {
+                        item(key = "load_error") {
+                            EmptyPlaceholder(
+                                icon = LiteIcon.Task,
+                                title = "加载失败",
+                                subtitle = errorMsg.orEmpty(),
+                                actionLabel = "重试",
+                                onAction = ::load,
+                            )
+                        }
+                    } else if (act.type == "homework" && !act.isLocked && hw == null) {
+                        item(key = "loading_submissions") {
+                            SkeletonBlock(Modifier.fillMaxWidth().height(72.dp))
+                        }
+                    }
+                    if (hw != null && !act.isLocked) {
                         item(key = "hw_action") {
                             GlassCard {
                                 Column(
@@ -220,7 +247,7 @@ fun ActivityDetailScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("作业提交", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                                        Text("我的作业", style = MaterialTheme.typography.titleSmall, color = p.ink)
                                         val countText = if (act.nonSubmitTimes) {
                                             "已提交 ${act.userSubmitCount} 次"
                                         } else {
@@ -283,7 +310,7 @@ fun ActivityDetailScreen(
                 Box(Modifier.fillMaxWidth().background(p.glass).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Button(
                         onClick = { showSubmitSheet = true },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(LiteSize.button),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (again) p.cardAlt else p.primary,
@@ -324,20 +351,18 @@ fun ActivityDetailScreen(
 
     if (showSubmitSheet && activity != null) {
         val draft = homework?.submissions?.firstOrNull { it.isDraft }
-        ModalBottomSheet(
+        CampusModalBottomSheet(
             onDismissRequest = { showSubmitSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = p.raised,
             scrimColor = p.scrim,
             shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
-        ) {
+        ) { dismiss ->
             HomeworkSubmitSheet(
                 app = app,
                 activity = activity!!,
                 existingDraft = draft,
-                onDismiss = { showSubmitSheet = false },
                 onDone = { msg ->
-                    showSubmitSheet = false
+                    dismiss()
                     app.showNotice(msg)
                     app.browsing.changed(courseId)
                     load()
@@ -365,6 +390,7 @@ fun ActivityDetailScreen(
                                     app.showNotice(msg)
                                     app.browsing.changed(courseId)
                                     load()
+                                    app.refreshAll()
                                 }
                                 .onFailure { app.showNotice(it.message ?: "撤回失败") }
                             retractBusy = false
@@ -465,7 +491,6 @@ private fun HomeworkSubmitSheet(
     app: AppState,
     activity: ActivityItem,
     existingDraft: SubmissionItem?,
-    onDismiss: () -> Unit,
     onDone: (String) -> Unit,
 ) {
     val p = LocalLiteColors.current
@@ -484,35 +509,50 @@ private fun HomeworkSubmitSheet(
     var confirmSubmit by remember { mutableStateOf(false) }
     var errMsg by remember { mutableStateOf<String?>(null) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    // Keep picker grants only for the lifetime of this sheet. Never silently submit a partial batch.
+    val failedUploads = remember { mutableStateMapOf<Uri, String>() }
+    fun upload(uris: List<Uri>) {
+        if (uris.isEmpty() || busy || uploadingName != null) return
         scope.launch {
             errMsg = null
-            for (uri in uris) {
-                val (name, size, mime) = queryFileMeta(context, uri)
-                uploadingName = name
-                uploadProgress = 0f
-                runCatching {
-                    val uploaded = app.api.uploadFile(
-                        fileName = name,
-                        contentType = mime,
-                        size = size,
-                        openStream = {
-                            context.contentResolver.openInputStream(uri)
-                                ?: throw IllegalStateException("无法读取所选文件")
-                        },
-                        onProgress = { uploadProgress = it },
-                    )
-                    files.add(uploaded)
-                }.onFailure {
-                    errMsg = "$name 上传失败：${it.message ?: "未知错误"}"
+            try {
+                for (uri in uris) {
+                    var name = uri.lastPathSegment?.substringAfterLast('/') ?: "附件"
+                    uploadingName = name
+                    uploadProgress = 0f
+                    try {
+                        val meta = queryFileMeta(context, uri)
+                        name = meta.first
+                        uploadingName = name
+                        val uploaded = app.api.uploadFile(
+                            fileName = name,
+                            contentType = meta.third,
+                            size = meta.second,
+                            openStream = {
+                                context.contentResolver.openInputStream(uri)
+                                    ?: throw IllegalStateException("无法读取所选文件")
+                            },
+                            onProgress = { uploadProgress = it },
+                        )
+                        files.add(uploaded)
+                        failedUploads.remove(uri)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failedUploads[uri] = "$name 上传失败：${failure.message ?: "未知错误"}"
+                    }
                 }
+            } finally {
+                uploadingName = null
             }
-            uploadingName = null
         }
     }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::upload)
+    val canSend = !busy && uploadingName == null && failedUploads.isEmpty() && (comment.isNotBlank() || files.isNotEmpty())
 
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     fun send(isDraft: Boolean) {
+        if (!canSend) return
         busy = true
         errMsg = null
         scope.launch {
@@ -526,11 +566,12 @@ private fun HomeworkSubmitSheet(
                     mode = activity.mode,
                 )
             }.onSuccess { msg ->
+                if (!isDraft) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
                 onDone(msg)
             }.onFailure {
                 errMsg = it.message ?: "提交失败"
+                busy = false
             }
-            busy = false
         }
     }
 
@@ -546,6 +587,7 @@ private fun HomeworkSubmitSheet(
 
         OutlinedTextField(
             value = comment,
+            enabled = !busy,
             onValueChange = { comment = it },
             label = { Text("作业说明 / 文字回答（选填）") },
             minLines = 3,
@@ -563,7 +605,7 @@ private fun HomeworkSubmitSheet(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(p.primarySoft)
-                    .springClickable(enabled = uploadingName == null && !busy) {
+                    .heightIn(min = 48.dp).springClickable(enabled = uploadingName == null && !busy) {
                         picker.launch(arrayOf("*/*"))
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -587,6 +629,17 @@ private fun HomeworkSubmitSheet(
             }
         }
 
+        failedUploads.forEach { (uri, message) ->
+            Column(Modifier.fillMaxWidth()) {
+                Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    color = p.signal, style = MaterialTheme.typography.bodySmall)
+                Row {
+                    TextButton(enabled = uploadingName == null, onClick = { upload(listOf(uri)) }) { Text("重新上传") }
+                    TextButton(enabled = uploadingName == null, onClick = { failedUploads.remove(uri) }) { Text("移除") }
+                }
+            }
+        }
+
         files.forEachIndexed { idx, file ->
             Surface(shape = RoundedCornerShape(12.dp), color = p.cardAlt) {
                 Row(
@@ -601,9 +654,10 @@ private fun HomeworkSubmitSheet(
                     }
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .springClickable { files.removeAt(idx) },
+                            .semantics { contentDescription = "移除 ${file.name}" }
+                            .springClickable(enabled = !busy && uploadingName == null) { files.removeAt(idx) },
                         contentAlignment = Alignment.Center,
                     ) {
                         LiteIconView(LiteIcon.Close, tint = p.ink3, size = 14.dp)
@@ -613,7 +667,7 @@ private fun HomeworkSubmitSheet(
         }
 
         errMsg?.let { msg ->
-            Text(msg, style = MaterialTheme.typography.bodySmall, color = p.amber)
+            Text(msg, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = MaterialTheme.typography.bodySmall, color = p.amber)
         }
 
         Row(
@@ -622,22 +676,22 @@ private fun HomeworkSubmitSheet(
         ) {
             OutlinedButton(
                 onClick = { send(isDraft = true) },
-                enabled = !busy && uploadingName == null && (comment.isNotBlank() || files.isNotEmpty()),
+                enabled = canSend,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, p.lineStrong),
-                modifier = Modifier.weight(1f).height(48.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Text("存草稿", color = p.ink)
             }
             Button(
                 onClick = { confirmSubmit = true },
-                enabled = !busy && uploadingName == null && (comment.isNotBlank() || files.isNotEmpty()),
+                enabled = canSend,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = p.primary,
                     contentColor = p.onPrimary,
                 ),
-                modifier = Modifier.weight(1.4f).height(48.dp),
+                modifier = Modifier.weight(1.4f).heightIn(min = 48.dp),
             ) {
                 Text(if (busy) "提交中…" else "正式提交", fontWeight = FontWeight.SemiBold)
             }

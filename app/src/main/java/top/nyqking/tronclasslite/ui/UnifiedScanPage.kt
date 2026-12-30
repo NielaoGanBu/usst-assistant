@@ -4,8 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -17,16 +22,23 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
+import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import top.nyqking.kb.ui.BathScanHandoff
 import top.nyqking.kb.ui.LocalBathHandoff
@@ -36,9 +48,9 @@ import top.nyqking.tronclasslite.data.SessionExpiredException
 
 /** Resolve a generic web page first so a verified app link cannot route back into this activity. */
 internal fun browserIntent(context: Context, url: String): Intent {
-    val page = Uri.parse(url)
+    val page = url.toUri()
     require(page.scheme in setOf("http", "https") && !page.host.isNullOrBlank())
-    val generic = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+    val generic = Intent(Intent.ACTION_VIEW, "https://example.invalid/".toUri())
         .addCategory(Intent.CATEGORY_BROWSABLE)
     val browser = generic.resolveActivity(context.packageManager)
     return Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE).apply {
@@ -47,10 +59,51 @@ internal fun browserIntent(context: Context, url: String): Intent {
     }
 }
 
-internal fun scanSwipe(distance: Float, width: Int): DockPage? = when {
-    width <= 0 || abs(distance) < width * .16f -> null
-    distance > 0 -> DockPage.Schedule
-    else -> DockPage.Study
+internal fun scanSwipe(distance: Float, width: Int): Boolean =
+    width > 0 && distance >= width * .16f
+
+@Composable
+internal fun Modifier.scanSwipeBack(onBack: () -> Unit): Modifier {
+    val back by rememberUpdatedState(onBack)
+    var drag by remember { mutableFloatStateOf(0f) }
+    return pointerInput(Unit) {
+        detectHorizontalDragGestures(
+            onDragStart = { drag = 0f },
+            onHorizontalDrag = { change, delta -> change.consume(); drag += delta },
+            onDragCancel = { drag = 0f },
+            onDragEnd = {
+                if (scanSwipe(drag, size.width)) back()
+                drag = 0f
+            },
+        )
+    }.graphicsLayer { translationX = drag * .12f }
+}
+
+/** Reveal from the scan button. The closing layer cannot read frames or consume a second back. */
+@Composable
+internal fun ScanReveal(visible: Boolean, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val bottom = WindowInsets.navigationBars.getBottom(density)
+    AnimatedVisibility(visible, enter = EnterTransition.None, exit = ExitTransition.None, label = "scan") {
+        val reveal by transition.animateFloat(
+            transitionSpec = { tween(if (targetState == EnterExitState.Visible) 420 else 280) },
+            label = "scan radius",
+        ) { if (it == EnterExitState.Visible) 1f else 0f }
+        val path = remember { Path() }
+        Box(Modifier.fillMaxSize().then(if (visible) Modifier else Modifier.clearAndSetSemantics {})
+            .drawWithContent {
+                if (reveal >= 1f) drawContent()
+                else {
+                    val initial = LiteSize.dock.toPx() / 2f
+                    val center = Offset((size.width + minOf(size.width, 480.dp.toPx())) / 2 - 16.dp.toPx() - initial,
+                        size.height - bottom - 10.dp.toPx() - initial)
+                    val radius = initial + (center.getDistance() - initial) * reveal
+                    path.reset()
+                    path.addOval(Rect(center, radius))
+                    clipPath(path) { this@drawWithContent.drawContent() }
+                }
+            }) { content() }
+    }
 }
 
 @Composable
@@ -59,7 +112,6 @@ internal fun UnifiedScanPage(
     foreground: Boolean,
     onLeave: (DockPage?) -> Unit,
     actions: ScanActions = app.scanActions,
-    dock: @Composable BoxScope.((DockPage?) -> Unit) -> Unit,
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
@@ -105,31 +157,16 @@ internal fun UnifiedScanPage(
                 }
             }
             is ScanCode.Bath -> owner = connection.takeIf { app.user != null }
-            is ScanCode.Web -> webStatus = actions.open(code) { context.startActivity(browserIntent(context, it)) }
+            is ScanCode.Web -> webStatus = "网址"
             is ScanCode.Plain -> Unit
         }
         return true
     }
-    val navigate by rememberUpdatedState(::leave)
-    BackHandler { leave(null) }
-    var drag by remember { mutableFloatStateOf(0f) }
+    BackHandler(enabled = app.currentRoute === route) { leave(null) }
     val code = result
     Surface(Modifier.fillMaxSize().pauseScanOnTouch(frames), color = if (code == null) Color(0xFF0C111C) else p.canvas) {
         Box {
-            Box(
-                Modifier.fillMaxSize().padding(bottom = LiteSize.dock + 20.dp)
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { drag = 0f },
-                            onHorizontalDrag = { change, delta -> change.consume(); drag += delta },
-                            onDragCancel = { drag = 0f },
-                            onDragEnd = {
-                                scanSwipe(drag, size.width)?.let(navigate)
-                                drag = 0f
-                            },
-                        )
-                    }.graphicsLayer { translationX = drag * .12f },
-            ) {
+            Box(Modifier.fillMaxSize().scanSwipeBack { leave(null) }) {
                 if (code == null) {
                     ImmersiveBars()
                     ScanViewfinder(
@@ -186,7 +223,12 @@ internal fun UnifiedScanPage(
                                         is ScanCode.Web -> {
                                             ResultHeading(LiteIcon.External, webStatus)
                                             CopyableText(code.url)
-                                            ContinueScan(::resume)
+                                            Button({
+                                                if (live()) webStatus = actions.open(code) {
+                                                    context.startActivity(browserIntent(context, it))
+                                                }
+                                            }, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("打开网址") }
+                                            TextButton(::resume, Modifier.fillMaxWidth()) { Text("继续扫码") }
                                         }
                                         is ScanCode.Plain -> {
                                             ResultHeading(LiteIcon.Clip, "二维码内容")
@@ -200,7 +242,6 @@ internal fun UnifiedScanPage(
                     }
                 }
             }
-            dock(::leave)
         }
     }
     leaving?.let { exit ->

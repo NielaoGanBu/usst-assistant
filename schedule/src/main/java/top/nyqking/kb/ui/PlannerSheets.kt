@@ -32,7 +32,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -40,7 +39,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -95,20 +93,18 @@ internal fun countdownLabel(now: ZonedDateTime, at: ZonedDateTime): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun KbSheet(onDismiss: () -> Unit, secure: Boolean = false, content: @Composable () -> Unit) {
+internal fun KbSheet(onDismiss: () -> Unit, secure: Boolean = false, content: @Composable (dismiss: () -> Unit) -> Unit) {
     val colors = LocalKbColors.current
-    ModalBottomSheet(
+    CampusModalBottomSheet(
         onDismissRequest = onDismiss,
         properties = androidx.compose.material3.ModalBottomSheetProperties(
             securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn
                 else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
         ),
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surface,
         contentColor = colors.text,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border, width = 38.dp, height = 4.dp) },
-    ) {
+    ) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -117,7 +113,7 @@ internal fun KbSheet(onDismiss: () -> Unit, secure: Boolean = false, content: @C
                 .imePadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
                 .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
-        ) { content() }
+        ) { content(dismiss) }
     }
 }
 
@@ -270,7 +266,9 @@ private fun ExamRow(e: Schedule.Exam, now: ZonedDateTime, past: Boolean) {
         }
         if (start != null && !past) {
             Spacer(Modifier.width(8.dp))
-            Pill(countdownLabel(now, start), colors.must, colors.mustSoft)
+            val today = start.toLocalDate() == now.toLocalDate()
+            Pill(countdownLabel(now, start), if (today) colors.must else colors.accent,
+                if (today) colors.mustSoft else colors.accentSoft)
         }
     }
 }
@@ -501,7 +499,6 @@ fun AgendaSheet(
                         checked = weekly,
                         onChange = { weekly = it },
                         accent = colors.accent,
-                        track = colors.border,
                     )
                 }
                 Text("提前提醒", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.text)

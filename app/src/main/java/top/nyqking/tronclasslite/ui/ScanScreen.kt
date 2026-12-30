@@ -43,6 +43,7 @@ fun ScanScreen(
     app: AppState,
     target: ScanTarget,
     onDeviceCode: ((String) -> Unit)? = null,
+    onManual: (() -> Unit)? = null,
     active: Boolean = true,
     onClose: () -> Unit,
 ) {
@@ -118,7 +119,7 @@ fun ScanScreen(
             target == ScanTarget.Smart -> "对准签到或课表分享二维码"
             else -> "对准教室大屏上的签到二维码"
         },
-        manual = target == ScanTarget.BathDevice, error = errorMsg, onClose = ::safeClose,
+        onManual = onManual, error = errorMsg, onClose = ::safeClose,
     ) { raw ->
         if (target != ScanTarget.BathDevice && app.currentRoute != Route.ScanPage(target)) return@ScanViewfinder true
         errorMsg = null

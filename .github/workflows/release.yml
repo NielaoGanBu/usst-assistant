@@ -4,13 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Confirm versionName on main (x.y.z, without v)"
+        description: "Stable x.y.z or test x.y.z-preview.CODE (exact main version and code, no v)"
         type: string
         required: true
       notes:
-        description: "Public release notes (no secrets)"
+        description: "Public-safe notes (no secrets, even for sign-only runs)"
         type: string
         required: true
+      sign_only:
+        description: "Sign only and retain encrypted artifact for 1 day. Unchecking requests PUBLIC release and tag."
+        type: boolean
+        required: true
+        default: true
 
 permissions: {}
 concurrency:
@@ -23,6 +28,7 @@ env:
   USST_RELAY_DIGEST: ${{ vars.USST_RELAY_DIGEST }}
   CONFIRM_VERSION: ${{ inputs.version }}
   CHANGELOG: ${{ inputs.notes }}
+  SIGN_ONLY: ${{ toJSON(inputs.sign_only) }}
 
 jobs:
   verify:
@@ -94,6 +100,14 @@ jobs:
         run: |
           [[ "$USST_RELAY_DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "Missing relay profile digest"; exit 1; }
           python3 scripts/github_release.py check
+      - name: Require independent artifact protection before signing
+        if: inputs.sign_only
+        env:
+          SIGN_ONLY_PASSPHRASE: ${{ secrets.SIGN_ONLY_PASSPHRASE }}
+        run: |
+          set +x
+          [[ "$SIGN_ONLY_PASSPHRASE" =~ ^[0-9a-f]{64}$ ]] || { echo "Missing or invalid sign-only passphrase"; exit 1; }
+          command -v gpg >/dev/null
       - name: Sign with the protected Lite identity
         env:
           TRONCLASS_KEYSTORE_BASE64: ${{ secrets.TRONCLASS_KEYSTORE_BASE64 }}
@@ -114,7 +128,7 @@ jobs:
           unset TRONCLASS_KEYSTORE_BASE64
           chmod 600 "$TRONCLASS_KEYSTORE"
           test -s "$TRONCLASS_KEYSTORE"
-          if ! ./gradlew --no-daemon --no-build-cache --no-configuration-cache --quiet :app:assembleRelease >"$work/build.log" 2>&1; then
+          if ! ./gradlew --no-daemon --no-build-cache --no-configuration-cache --quiet "-PliteReleaseName=$CONFIRM_VERSION" :app:assembleRelease >"$work/build.log" 2>&1; then
             echo "Signing failed. Private build output discarded." >&2
             exit 1
           fi
@@ -123,7 +137,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/github_release.py stage --apk app/build/outputs/apk/release/app-release.apk
+      - name: Encrypt verified test APK before it leaves the runner
+        if: inputs.sign_only
+        env:
+          SIGN_ONLY_PASSPHRASE: ${{ secrets.SIGN_ONLY_PASSPHRASE }}
+          SIGNED_SHA256: ${{ steps.verify.outputs.apk_sha }}
+        run: bash scripts/protect_signed_apk.sh
+      - name: Retain ciphertext only (repository readers can download artifacts)
+        if: inputs.sign_only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: encrypted-lite-${{ inputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-release.apk.gpg
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
       - name: Pass only the verified APK to the publisher
+        if: inputs.sign_only == false && github.event.inputs.sign_only == 'false'
         id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -135,6 +165,7 @@ jobs:
 
   publish:
     needs: sign
+    if: inputs.sign_only == false && github.event.inputs.sign_only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

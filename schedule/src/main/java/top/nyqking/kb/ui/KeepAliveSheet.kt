@@ -67,6 +67,8 @@ fun KeepAliveSheet(
     fromHint: Boolean,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
+    embedded: Boolean = false,
+    extra: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
@@ -83,23 +85,16 @@ fun KeepAliveSheet(
         localTick++
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surface,
-        contentColor = colors.text,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border, width = 38.dp, height = 4.dp) },
-    ) {
+    val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!embedded) Row(verticalAlignment = Alignment.CenterVertically) {
                 ScoreBadge(score = status.score, total = 4)
                 Spacer(Modifier.width(12.dp))
                 Column {
@@ -131,12 +126,12 @@ fun KeepAliveSheet(
                 )
             }
 
+            if (embedded) Text("系统权限", Modifier.padding(start = 4.dp), color = colors.muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceSubtle)
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (embedded) colors.surface else colors.surfaceSubtle),
             ) {
                 CheckRow(
                     ok = status.notifications,
@@ -182,21 +177,35 @@ fun KeepAliveSheet(
                 }
             }
 
+            Text("保持运行", Modifier.padding(start = if (embedded) 4.dp else 0.dp), color = colors.muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             QuietKeeperSection(resumeCount, status, onShowToast) { localTick++ }
 
-            SettingSwitchRow(
-                title = "常驻通知",
-                subtitle = "在通知栏显示下一节课。开启防漏签时，两项状态会合并显示。",
-                checked = serviceOn,
-                onChange = { on ->
-                    serviceOn = on
-                    KeepAlive.setServiceEnabled(app, on)
-                    localTick++
-                },
-                accent = colors.accent,
-                track = colors.border,
-            )
-
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(if (embedded) colors.surface else colors.surfaceSubtle)
+                .padding(horizontal = 16.dp)) {
+                SettingSwitchRow(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    title = "常驻通知",
+                    subtitle = "在通知栏显示下一节课。开启防漏签时，两项状态会合并显示。",
+                    checked = serviceOn,
+                    onChange = { on ->
+                        serviceOn = on
+                        KeepAlive.setServiceEnabled(app, on)
+                        localTick++
+                    },
+                    accent = colors.accent,
+                )
+                if (embedded) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+                    SettingSwitchRow(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        title = "小组件延迟提醒", subtitle = "发现小组件错过刷新时，在打开应用后提示",
+                        checked = !hintOff,
+                        onChange = { enabled -> hintOff = !enabled; WidgetHealth.setHintOff(app, !enabled) },
+                        accent = colors.accent,
+                    )
+                }
+            }
             Text(
                 "上课提醒和桌面组件共用定时检查，约每 30 分钟运行一次。",
                 fontSize = 12.sp,
@@ -220,7 +229,18 @@ fun KeepAliveSheet(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
+            extra()
         }
+    }
+    if (embedded) body() else ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+        contentColor = colors.text,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.border, width = 38.dp, height = 4.dp) },
+    ) {
+        body()
     }
 }
 
@@ -249,7 +269,7 @@ private fun ScoreBadge(score: Int, total: Int) {
 @Composable
 private fun RowDivider() {
     val colors = LocalKbColors.current
-    Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(1.dp).background(colors.divider))
+    Box(Modifier.padding(start = 50.dp).fillMaxWidth().height(1.dp).background(colors.divider))
 }
 
 @Composable
@@ -266,7 +286,7 @@ private fun CheckRow(
         modifier = Modifier
             .fillMaxWidth()
             .bouncyClick(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -281,25 +301,13 @@ private fun CheckRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+            Text(title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, color = colors.text)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted)
+            Text(subtitle, fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted)
         }
         Spacer(Modifier.width(10.dp))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (ok) colors.surface else colors.accent)
-                .then(if (ok) Modifier.border(1.dp, colors.border, RoundedCornerShape(999.dp)) else Modifier)
-                .padding(horizontal = 11.dp, vertical = 6.dp),
-        ) {
-            Text(
-                if (ok) okLabel else action,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (ok) colors.muted else colors.onAccent,
-            )
-        }
+        Text(if (ok) okLabel else action, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            color = if (ok) colors.muted else colors.link)
     }
 }
 

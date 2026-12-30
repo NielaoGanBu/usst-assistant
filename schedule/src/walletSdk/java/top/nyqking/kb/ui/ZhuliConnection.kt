@@ -154,9 +154,14 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 val state by controller.state.collectAsState()
                 val connectedScope = rememberCoroutineScope()
                 val cashier = LocalWalletCashier.current ?: remember(activity) { AlipayCashier(activity) }
+                // 覆盖层关闭只恢复轮询。真实回前台会递增 resumeCount，账号变化会重建 controller。
+                var refreshed by remember(resumeCount) { mutableStateOf(false) }
                 LaunchedEffect(foreground, resumeCount) {
                     if (!foreground) return@LaunchedEffect
-                    if (!controller.state.value.unresolved) controller.refresh()
+                    if (!refreshed && !controller.state.value.unresolved) {
+                        controller.refresh()
+                        refreshed = true
+                    }
                     // Do not restart/cancel the running lookup when it receives CREDITED:
                     // its last step must still fetch the authoritative new balance.
                     controller.state.map { it.unresolved }.distinctUntilChanged().collect { pending ->
@@ -187,13 +192,20 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                     DisposableEffect(water, foreground) {
                         onDispose { water.leave() }
                     }
+                    var checked by remember(water, resumeCount, connectivity) { mutableStateOf(false) }
                     LaunchedEffect(water, foreground, resumeCount, connectivity) {
-                        if (foreground && access.login.value === current) water.checkOrder()
+                        if (foreground && !checked && access.login.value === current) {
+                            water.checkOrder()
+                            checked = true
+                        }
                     }
                     PollBathOrder(water, foreground, bath) { access.login.value === current }
-                    LaunchedEffect(water, foreground, bath.use?.terminal) {
-                        if (foreground && bath.use?.terminal == true && !controller.state.value.unresolved) {
+                    val receipt = bath.use?.takeIf { it.terminal }
+                    var reconciled by remember(water, receipt) { mutableStateOf(false) }
+                    LaunchedEffect(water, foreground, receipt) {
+                        if (foreground && receipt != null && !reconciled && !controller.state.value.unresolved) {
                             controller.refresh()
+                            reconciled = true
                         }
                     }
                 }

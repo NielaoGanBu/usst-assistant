@@ -71,7 +71,7 @@
 
 密钥库须为文件，其他三项都须存在。满足时 `:app:assembleRelease` 使用 v2/v3 签名、禁用 v1。缺配置时 `packageRelease`、`bundleRelease` 依赖的 `requireReleaseSigning` 会报错。调试、单测和 lint 无需正式凭据。不要提交 `local.properties`、密钥库或明文签名值。
 
-按 [正式发布手册](ANDROID_RELEASE.md) 递增两个版本字段，经 PR 合入后，在 `main` 手动触发 [Publish signed Lite APK](../.github/workflows/release.yml)，输入与源码完全一致的无 `v` 版本号及公开说明。`verify → sign → publish` 锁定触发 SHA。仅 `sign` 使用 `android-release` 环境，以 `TRONCLASS_KEYSTORE_BASE64` 还原临时密钥库，传递保留一天的已验 APK。`publish` 按 artifact ID 下载并复验，核对签名阶段的摘要，创建标签和草稿，校验 APK、`latest.json`、`SHA256SUMS` 后公开。GitHub 流程不更新自托管源或仓库清单。标签或草稿创建后发生失败，按手册检查已有状态，避免覆盖。
+按 [发布手册](ANDROID_RELEASE.md) 确认基础版本并严格递增版本码，经 PR 合入后，在 `main` 手动触发 [Publish signed Lite APK](../.github/workflows/release.yml)，输入正式版 `x.y.z` 或同包名测试版 `x.y.z-preview.CODE` 及公开说明。`verify → sign → publish` 锁定触发 SHA。仅 `sign` 使用 `android-release` 环境，以 `TRONCLASS_KEYSTORE_BASE64` 还原临时密钥库，传递保留一天的已验 APK。`publish` 按 artifact ID 下载并复验，核对签名阶段的摘要，创建标签和草稿，校验 APK、`latest.json`（测试版为 `preview.json`）、`SHA256SUMS` 后公开。GitHub 流程不更新自托管源或仓库清单。标签或草稿创建后发生失败，按手册检查已有状态，避免覆盖。
 
 <a id="state"></a>
 
@@ -432,23 +432,25 @@ G1 读取 `id,is_draft,comment,uploads,submitted_at / updated_at,final_score / s
 
 ### 14. U 组 · 应用更新
 
-[AppUpdater.kt](../app/src/main/java/top/nyqking/tronclasslite/data/AppUpdater.kt) 独立使用 `HttpURLConnection`。两项均为 GET，无额外 Query、Form 或 Body，不注入学校 Cookie。`User-Agent: TronClassLite-Updater/2.0`、`Cache-Control: no-cache`，关闭缓存与自动跳转，连接超时 12 秒。只接受 **HTTP 200**，301、302、303、307、308 逐跳解析 `Location`，总共最多 6 次连接。[UpdatePolicy.https](../app/src/main/java/top/nyqking/tronclasslite/data/UpdatePolicy.kt) 对首地址、每一跳和 APK 地址检查 HTTPS、主机非空、无用户信息及端口上界。其余状态（包括 401/403）报更新请求失败。
+[AppUpdater.kt](../app/src/main/java/top/nyqking/tronclasslite/data/AppUpdater.kt) 独立使用 `HttpURLConnection`。均为 GET，除分页参数外无额外 Query、Form 或 Body，不注入学校 Cookie。`User-Agent: TronClassLite-Updater/2.0`、`Cache-Control: no-cache`，关闭缓存与自动跳转，连接超时 12 秒。只接受 **HTTP 200**，301、302、303、307、308 逐跳解析 `Location`，总共最多 6 次连接。[UpdatePolicy.https](../app/src/main/java/top/nyqking/tronclasslite/data/UpdatePolicy.kt) 对首地址、每一跳和 APK 地址检查 HTTPS、主机非空、无用户信息及端口上界。其余状态（包括 401/403）报更新请求失败。
 
 | 编号和请求 | 地址与触发 | 返回和校验 |
 | --- | --- | --- |
-| U1 `GET {manifestUrl}` | [源码](../app/src/main/java/top/nyqking/tronclasslite/data/AppUpdater.kt#L24) · `AppUpdater.check`，String。`Store.DEFAULT_UPDATE_URL` 为 `https://ywcx.nyqking.top/lite/latest.json`。设置中可替换为自托管清单或 GitHub Releases API 地址。`normalizeUrlKeepPath` 保留路径，空白用默认地址，裸主机补 HTTPS，显式不支持的协议留待拒绝。 | 读超时 12 秒，最大 512 KiB，UTF-8 JSON 对象。`UpdatePolicy.parse` 返回 `UpToDate` 或 `Available(AppUpdateInfo)`。校验或连接异常由 `check` 转 `Failed`，取消继续抛出。 |
-| U2 `GET {downloadUrl}` | [源码](../app/src/main/java/top/nyqking/tronclasslite/data/AppUpdater.kt#L71) · `AppUpdater.downloadApk`，String，来自 U1，支持相对最终清单 URL 解析。用户点下载后发起。 | 读超时 120 秒，最大 128 MiB，校验 SHA-256。写 `cacheDir/updates` 下的独立临时 APK，清理超过 24 小时的旧文件，本次失败删除本次文件。 |
+| U1 `GET {manifestUrl}` | [源码](../app/src/main/java/top/nyqking/tronclasslite/data/AppUpdater.kt#L24) · `AppUpdater.check`，String。默认使用 [GitHub Latest 正式清单](https://github.com/NielaoGanBu/usst-assistant/releases/latest/download/latest.json)，旧默认 `https://ywcx.nyqking.top/lite/latest.json` 一并迁移。设置中可替换为自托管清单或 GitHub Releases API 地址。`normalizeUrlKeepPath` 保留路径，空白用默认地址，裸主机补 HTTPS，显式不支持的协议留待拒绝。 | 读超时 12 秒，最大 512 KiB，UTF-8 JSON 对象。`UpdatePolicy.parse` 返回 `UpToDate` 或 `Available(AppUpdateInfo)`。校验或连接异常由 `check` 转 `Failed`，取消继续抛出。 |
+| U1a `GET /repos/NielaoGanBu/usst-assistant/releases?per_page=20&page=N` | [UpdateChannel](../app/src/main/java/top/nyqking/tronclasslite/data/UpdateChannel.kt) 仅在默认源、正式包名、开启「接收测试版」时请求 api.github.com，至多 5 页，每页上限 512 KiB。 | 仅识别已公开的 `vX.Y.Z-preview.CODE` 预发布，要求唯一的 `preview.json` 与标准 APK 附件已上传，地址、摘要符合预期，版本码高于已安装版本和正式候选。遇到已知正式版本、足够候选或末页停止。 |
+| U1b `GET {preview.json}` | 按版本码从高到低验证至多 3 份候选。 | 先与 GitHub 附件摘要比对，再核对清单包名、预发布标记、版本名、版本码、APK 地址及 APK 摘要。某一通道失败时仍可使用另一通道已验证的新版。验证不完整且没有可更新版本时报告失败。 |
+| U2 `GET {downloadUrl}` | [源码](../app/src/main/java/top/nyqking/tronclasslite/data/AppUpdater.kt#L71) · `AppUpdater.downloadApk`，String，来自 U1 或 U1b，支持相对最终清单 URL 解析。用户点下载后发起。 | 读超时 120 秒，最大 128 MiB，校验 SHA-256。写 `cacheDir/updates` 下的独立临时 APK，清理超过 24 小时的旧文件，本次失败删除本次文件。 |
 
 `readBounded` 检查声明长度和实际读取量，拒绝空文件、超限和已知长度不符。清单字段按以下顺序取首个非空白 primitive 的去空白字符串。
 
 | 语义 | 输入与规则 |
 | --- | --- |
-| 版本 | `versionCode / version_code` 有值须为正 Int，优先与 `BuildConfig.VERSION_CODE` 比较。`versionName / version_name / version / tag_name / name` 去前导 v 或 V，最长 100 字符。无版本码时要求 1–4 段点分整数，逐段与当前版本名比较，缺段补零。非新版直接返回 `UpToDate`。 |
+| 版本 | `versionCode / version_code` 有值须为正 Int，优先与 `BuildConfig.VERSION_CODE` 比较。`versionName / version_name / version / tag_name / name` 去前导 v 或 V，最长 100 字符。正式版的非空版本名为 1–4 段点分整数。无版本码时逐段与当前版本名比较，缺段补零，同基础版本的正式版高于测试版。测试版须同时有正确的包名、`prerelease=true`、`x.y.z-preview.CODE` 和相符的正版本码。非新版直接返回 `UpToDate`。 |
 | 自托管新版 | `downloadUrl / download_url / apk_url / url` 和 `sha256`。需要可解析的 HTTPS 地址与 64 位十六进制摘要。 |
 | 有 `assets` 字段的新版 | 只从 `assets[]` 中筛选 `browser_download_url` 以 `.apk` 结尾的对象。先取唯一精确同名 `TronClass-Lite-{versionName}.apk`，否则要求仅有一个 APK。使用该项 `browser_download_url` 与 `digest` 的 `sha256:` 后缀值，缺失或歧义报错。不把顶层 `url` 当 APK。 |
-| 可选展示字段 | `changelog / release_notes / notes / body` 为说明，`publishedAt / published_at / date` 取前 10 个字符，`force` 与 `force_update` 各自转 Boolean 后取或，缺省 false。 |
+| 可选展示字段 | `changelog / release_notes / notes / body` 为说明，`publishedAt / published_at / date` 取前 10 个字符，`force` 与 `force_update` 各自转 Boolean 后取或，缺省 false。测试版始终可跳过，强制正式更新优先。 |
 
-`AppState.checkUpdate` 在启动校验阶段结束后静默执行，也可从设置发起。静默、非强制且版本名与 `ignored_update_ver` 相同时不弹窗。保存更新源会使旧结果失效并触发新检查。`UpdateModalSheet` 在 `installApk` 前可复用已下载文件。每次安装都复查长度和摘要，用 `verifyArchive → checkIdentity` 确认包名相同、当前签名集合非空且完全一致、APK 版本码严格递增，且与清单提供的正版本码及非空版本名一致。无安装授权时打开系统设置并返回 false，回来后再次点击安装。通过后用 `{applicationId}.fileprovider` 和 `ACTION_VIEW` 交给系统安装器。
+`AppState.checkUpdate` 在启动校验阶段结束后静默执行，也可从设置发起。静默、非强制且版本名与 `ignored_update_ver` 相同时不弹窗。接收测试版默认关闭，保存在设备偏好中。保存更新源或改变开关都会取消旧请求、使迟到结果失效、清空旧提示并触发新检查。自定义源仅访问指定清单，不回退默认源，开启时也可直接指定兼容的测试清单。`UpdateModalSheet` 在 `installApk` 前可复用已下载文件。每次安装都复查长度和摘要，用 `verifyArchive → checkIdentity` 确认包名相同、当前签名集合非空且完全一致、APK 版本码严格递增，且与清单提供的正版本码及非空版本名一致。无安装授权时打开系统设置并返回 false，回来后再次点击安装。通过后用 `{applicationId}.fileprovider` 和 `ACTION_VIEW` 交给系统安装器。
 
 <a id="flows"></a>
 
@@ -490,9 +492,9 @@ suspend fun loadSelectedCourse(api: TronClassApi, selected: Course) =
 | `GET /releases/latest` | `previous_release` 和 `publish` | 先取 `tag_name`，再用 `gh release download` 按上一标签、仓库和 `--pattern latest.json --output -` 取清单，验证 `versionName,versionCode`。发布后复查 Latest 身份和附件。 |
 | `POST /git/refs` | `publish`，必传字符串 `ref=refs/tags/v{version}`、`sha` | 创建保留标签，失败停止。 |
 | `GET /git/ref/tags/{tag}` | `check_tag`，`tag` 为带 v 的版本字符串 | `object.type` 须为 `commit` 且 `object.sha` 匹配。 |
-| `POST /releases` | `publish`，字符串 `tag_name,target_commitish,name,body`，布尔 `draft=true,prerelease=false` | 要求返回正整数 `id` 并验证草稿初始状态和空附件列表。 |
+| `POST /releases` | `publish`，字符串 `tag_name,target_commitish,name,body`，布尔 `draft=true`，按通道设置 `prerelease`，字符串 `make_latest=false` | 要求返回正整数 `id` 并验证草稿初始状态和空附件列表。 |
 | `POST https://uploads.github.com/repos/NielaoGanBu/usst-assistant/releases/{release_id}/assets?name={filename}` | `publish`，路径为正整数 ID，Query 为附件名字符串，`Content-Type: application/octet-stream`，逐个传文件原始字节 | 按草稿 ID 上传三份文件，随后重新读取发布核对摘要。 |
 | `GET /releases/{release_id}` | `publish`，路径为本次返回的正整数 ID | `check_release` 核对 `id,tag_name,target_commitish,draft,prerelease` 和 `assets[].name,state,digest`，要求状态 `uploaded`、数量及 SHA-256 一致。 |
-| `PATCH /releases/{release_id}` | `publish`，路径同上，布尔 `draft=false`、字符串 `make_latest=true` | 公开后复查发布、标签、版本竞争与 Latest。异常停止，不自动删除或改写标签和草稿。 |
+| `PATCH /releases/{release_id}` | `publish`，路径同上，布尔 `draft=false`，正式版 `prerelease=false,make_latest=true`，测试版 `prerelease=true,make_latest=false` | 公开后复查发布、标签、版本竞争与 Latest。异常停止，不自动删除或改写标签和草稿。 |
 
 发布脚本离线用例在 [scripts/test_github_release.py](../scripts/test_github_release.py)，包体验证在 [scripts/verify_release.py](../scripts/verify_release.py)。脚本调用的 `gh release download` 内部 URL 由 CLI 决定，源码只指定标签和附件条件。

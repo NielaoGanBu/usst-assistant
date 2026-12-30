@@ -84,6 +84,7 @@ class CachedStartTest {
             assertTrue(app.notice!!.contains("上次同步"))
             assertEquals(42L, app.user?.id)
             assertEquals(false, app.sessionExpired)
+            assertTrue("本地缓存不能当作已核验会话", app.unverified)
         } finally {
             app.dispose()
         }

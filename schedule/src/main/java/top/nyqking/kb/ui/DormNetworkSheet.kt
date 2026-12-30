@@ -66,29 +66,22 @@ internal fun privateNetworkMessage(problem: DormProblem): String = when (problem
 internal fun DormNetworkBar(network: DormNetwork, provisioned: Boolean = false, onClick: () -> Unit) {
     val c = LocalKbColors.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        Modifier.fillMaxWidth().bouncyClick(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("宿舍生活", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        Row(
-            Modifier.clip(RoundedCornerShape(12.dp)).bouncyClick(role = Role.Button, onClick = onClick)
-                .heightIn(min = 44.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text("电费网络", color = c.muted, fontSize = 12.sp)
-            Text(
-                when (network) {
-                    DormNetwork.Direct -> if (provisioned) "校外查询" else "学校直连"
-                    DormNetwork.Invalid -> "待设置"
-                    is DormNetwork.Automatic -> "校外已启用"
-                    is DormNetwork.Private -> "私有接入"
-                },
-                color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
-            IconChevron(left = false, color = c.accent, size = 10.dp)
-        }
+        Text("电费网络", Modifier.weight(1f), color = c.muted, fontSize = 14.sp)
+        Text(
+            when (network) {
+                DormNetwork.Direct -> if (provisioned) "校外查询" else "学校直连"
+                DormNetwork.Invalid -> "待设置"
+                is DormNetwork.Automatic -> "校外已启用"
+                is DormNetwork.Private -> "私有接入"
+            },
+            color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        )
+        IconChevron(left = false, color = c.accent, size = 12.dp)
     }
 }
 
@@ -168,7 +161,7 @@ internal fun DormNetworkSheet(
         alias = null
         feedback = null
     }
-    KbSheet(onDismiss, secure = true) {
+    KbSheet(onDismiss, secure = true) { dismiss ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("电费网络", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().background(c.surfaceSubtle, RoundedCornerShape(14.dp)).padding(4.dp)) {
@@ -192,11 +185,11 @@ internal fun DormNetworkSheet(
                         color = c.muted, fontSize = 13.sp, lineHeight = 19.sp)
                 }
                 SheetButton(if (current == DormNetwork.Direct) "完成" else "切换到学校直连", true) {
-                    if (current == DormNetwork.Direct) onDismiss() else onChange(DormNetwork.Direct)
+                    if (current == DormNetwork.Direct) dismiss() else onChange(DormNetwork.Direct)
                 }
             } else if (!canConfigure) {
                 Text("登录本人的上理学校账号后可设置私有接入。演示模式不会发起请求。", color = c.muted, lineHeight = 21.sp)
-                SheetButton("知道了", true, onDismiss)
+                SheetButton("知道了", true, dismiss)
             } else if (selectedMode == "校外接入") {
                 Text("校外查询宿舍电费", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text("首次使用请导入管理员提供的 .usst 配置文件，再申请设备授权。测试版的配置和授权不会自动迁移到正式版。",

@@ -249,6 +249,8 @@ object KeepAlive {
     fun monitorStarted(ctx: Context, generation: Long) {
         attendanceOwner = generation
         if (isServiceEnabled(ctx)) KeepAliveService.stop(ctx)
+        // 接管通知后仍需恢复组件时钟，即使用户没有开启独立常驻通知。
+        WidgetClock.dispatch(ctx, source = WidgetClock.Source.SERVICE)
     }
 
     @Synchronized
@@ -259,6 +261,8 @@ object KeepAlive {
     }
 
     fun monitorSummary(ctx: Context): String? {
+        // 复用防漏签每分钟已有的后台检查，兜住系统漏送的分钟广播。
+        if (attendanceOwner != null && WidgetUpdater.needsMinute(ctx)) WidgetClock.dispatch(ctx)
         if (!isServiceEnabled(ctx)) return null
         val (title, text) = KeepAliveService.summary(ctx)
         return "$title · $text"
@@ -298,6 +302,18 @@ object KeepAlive {
         resyncAll(ctx)
     }
 
+    internal fun onQuietConnected(ctx: Context) {
+        if (ScheduleStore.load(ctx) == null) return
+        val result = runCatching { WidgetUpdater.onTick(ctx, reconnect = true) }
+            .onFailure { Log.w(TAG, "widget reconnect failed", it) }
+            .getOrDefault(WidgetUpdater.TickResult.NO_FULL_UPDATE)
+        if (result == WidgetUpdater.TickResult.NO_FULL_UPDATE) {
+            reconcileWatchdog(ctx)
+            KeepAliveService.refresh(ctx)
+        }
+        resyncReminders(ctx)
+    }
+
     internal fun stopForLogout(ctx: Context) {
         setServiceEnabled(ctx, false)
         ctx.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
@@ -307,8 +323,12 @@ object KeepAlive {
     internal fun resyncAll(ctx: Context) {
         QuietKeeper.connect(ctx)
         runCatching { WidgetUpdater.updateAll(ctx) }.onFailure { Log.w(TAG, "widget refresh failed", it) }
+        resyncReminders(ctx)
+    }
+
+    internal fun resyncReminders(ctx: Context, sessionSynced: Boolean = false) {
         runCatching { ClassReminders.reschedule(ctx) }.onFailure { Log.w(TAG, "reschedule failed", it) }
-        runCatching { ClassSession.sync(ctx) }.onFailure { Log.w(TAG, "session sync failed", it) }
+        if (!sessionSynced) runCatching { ClassSession.sync(ctx) }.onFailure { Log.w(TAG, "session sync failed", it) }
     }
 }
 
@@ -327,7 +347,7 @@ class KeepAliveJob : JobService() {
 
 /**
  * 可选的常驻通知。通知栏里只有一行最低优先级、不响不震的“下一节课”，
- * 换来的是系统几乎不会杀掉 App；顺便每分钟看一眼小组件有没有错过刷新，错过了立刻补。
+ * 小组件由 WidgetClock 独立维护，本服务只负责常驻通知。
  */
 class KeepAliveService : Service() {
     private var lastText: String? = null
@@ -372,6 +392,7 @@ class KeepAliveService : Service() {
             return START_NOT_STICKY
         }
         running = true
+        WidgetClock.dispatch(this, source = WidgetClock.Source.SERVICE)
         return START_STICKY
     }
 
@@ -388,8 +409,6 @@ class KeepAliveService : Service() {
         lastMinute = minute
         val ctx = applicationContext
         Thread {
-            // 小组件约好的刷新过了 3 分钟还没到，说明闹钟被系统吞了，就地补上
-            if (WidgetHealth.missedTick(ctx)) KeepAlive.resyncAll(ctx)
             val n = build(ctx)
             val text = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() + "|" +
                 n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()

@@ -96,12 +96,12 @@ class BathCampusUiTest {
         }
     }
 
-    private fun render(scale: Float = 1f, dark: Boolean = false) {
+    private fun render(scale: Float = 1f, dark: Boolean = false, manual: Boolean = false) {
         ui.setContent {
-            val fakeCamera: BathScanner = { accept, close ->
+            val fakeCamera: BathScanner = { accept, input, close ->
                 LaunchedEffect(Unit) {
                     val payload = scanned
-                    if (payload == null) close() else {
+                    if (manual) input() else if (payload == null) close() else {
                         accept(payload)
                         accept(payload)
                         close()
@@ -177,12 +177,9 @@ class BathCampusUiTest {
         scanned = null
         render()
         click("扫码洗浴")
-        await("水控洗浴")
-        assertTrue(noticesHeld)
-        ui.runOnIdle {
-            (ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed()
-        }
-        ui.waitForIdle()
+        ui.onNodeWithText("水控洗浴").assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).assertDoesNotExist()
+        assertFalse(noticesHeld)
         ui.runOnIdle { front = false; visible = false }
         ui.waitForIdle()
         ui.runOnIdle { front = true; visible = true; resume++ }
@@ -391,10 +388,9 @@ class BathCampusUiTest {
         assertEquals(0, starts)
     }
 
-    @Test fun scannerDismissalOffersManualInputAndSavedDeviceWithoutOrdering() {
+    @Test fun explicitManualInputOffersSavedDeviceWithoutOrdering() {
         saved = id
-        scanned = null
-        render()
+        render(manual = true)
         click("扫码洗浴")
         await("设备编号或 MAC")
         click("常用设备 · 尾号 ${id.takeLast(4)}")

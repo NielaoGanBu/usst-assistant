@@ -75,8 +75,8 @@ import kotlinx.coroutines.launch
  */
 fun Modifier.bouncyClick(
     enabled: Boolean = true,
-    pressedScale: Float = 0.945f,
-    haptic: Boolean = true,
+    pressedScale: Float = 0.97f,
+    haptic: Boolean = false,
     role: Role? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
@@ -89,7 +89,7 @@ fun Modifier.bouncyClick(
         animationSpec = if (pressed) {
             spring(dampingRatio = 0.9f, stiffness = 950f)
         } else {
-            spring(dampingRatio = 0.46f, stiffness = 420f)
+            spring(dampingRatio = 0.85f, stiffness = 420f)
         },
         label = "bouncyScale",
     )
@@ -140,6 +140,7 @@ val LocalElasticScrollState = compositionLocalOf<ElasticScrollState?> { null }
 fun ElasticOverscrollBox(
     modifier: Modifier = Modifier,
     maxPullDp: Dp = 128.dp,
+    pullToRefresh: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -173,7 +174,7 @@ fun ElasticOverscrollBox(
         }
     }
 
-    val connection = remember(maxPullPx, maxImpulsePx) {
+    val connection = remember(maxPullPx, maxImpulsePx, pullToRefresh) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val cur = state.overscrollY
@@ -204,6 +205,7 @@ fun ElasticOverscrollBox(
                     scheduleImpulseDecay()
                 }
 
+                if (pullToRefresh && available.y > 0f) return Offset.Zero
                 // 2. 触达顶部或底部后继续拖拉：触发强橡皮筋越界拉力，驱动卡片明显分开
                 if (source == NestedScrollSource.UserInput && available.y != 0f) {
                     state.isDraggingEdge = true

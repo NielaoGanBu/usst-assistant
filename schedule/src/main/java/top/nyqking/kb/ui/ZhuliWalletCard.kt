@@ -1,16 +1,15 @@
 package top.nyqking.kb.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -94,6 +94,7 @@ internal fun ZhuliWalletCard(
     onNotice: (String) -> Unit,
     foreground: Boolean = true,
     connectivity: Int = 0,
+    coveredByScanner: Boolean = false,
 ) {
     val context = LocalContext.current.applicationContext
     val c = LocalKbColors.current
@@ -105,7 +106,11 @@ internal fun ZhuliWalletCard(
     }
     val owner = profile?.takeUnless { demo || it.isBlank() }
     val canWrite = owner != null && !offline
-    val panel = rememberZhuliPanel(owner?.takeIf { canWrite && visible }, foreground, resumeCount, connectivity)
+    // 扫码揭开/收起时，底下仍是当前账号的校园页。保留订阅，暂停交互、交易和轮询。
+    val panel = rememberZhuliPanel(
+        owner?.takeIf { canWrite && (visible || coveredByScanner) },
+        foreground && visible, resumeCount, connectivity,
+    )
     var entries by remember(owner) { mutableStateOf(ZhuliWallet.read(context, owner)) }
     val last = entries.firstOrNull { it.kind == WalletKind.BALANCE }
     var tab by remember(owner, visible, offline, panel?.identity) { mutableStateOf<WalletTab?>(null) }
@@ -124,7 +129,8 @@ internal fun ZhuliWalletCard(
             Spacer(Modifier.width(8.dp))
             Text("住理生活", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (panel != null) {
-                TextButton(onClick = { tab = WalletTab.MORE }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                TextButton(onClick = { tab = WalletTab.MORE }, enabled = visible && foreground,
+                    contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Text("更多", color = c.muted, fontSize = 14.sp)
                     Spacer(Modifier.width(4.dp))
                     IconChevron(left = false, color = c.muted, size = 11.dp)
@@ -173,7 +179,7 @@ internal fun ZhuliWalletCard(
         } else if (last != null && panel == null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("本机记录", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("${ZhuliWallet.money(last.cents)} 元", color = c.text, fontSize = 23.sp, fontWeight = FontWeight.Bold, style = TabNumStyle)
+                Text("${ZhuliWallet.money(last.cents)} 元", color = c.text, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, style = TabNumStyle)
             }
             val prefix = "钱包未连接 · "
             Text("$prefix${last.source.label} · ${last.time()} · 非实时", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, style = TabNumStyle)
@@ -228,13 +234,13 @@ internal fun ZhuliWalletCard(
     HoldCampusNotices(tab != null && visible)
     val page = tab
     if (page != null && visible) key(owner, page, panel?.identity) {
-        KbSheet({ tab = null }, secure = true) {
+        KbSheet({ tab = null }, secure = true) { dismiss ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
                     WalletTab.MORE -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("住理生活", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = c.text)
-                            TextButton(onClick = { tab = null }) { Text("返回钱包") }
+                            TextButton(onClick = dismiss) { Text("返回钱包") }
                         }
                         Text("本机记录", color = c.muted, fontSize = 13.sp)
                         last?.let {

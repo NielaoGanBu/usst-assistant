@@ -115,4 +115,19 @@ class TodayTimelineTest {
         assertSame(last, nextExamOutsideDay(schedule, day, now("09:00")))
         assertEquals(null, nextExamOutsideDay(schedule, day, now("09:00").minusDays(1)))
     }
+
+    @Test fun classroomDeadlinesUseDeviceDatesAndDoNotInventOrSplitGaps() {
+        val zone = ZoneId.of("America/Los_Angeles")
+        val local = now("08:15").withZoneSameInstant(zone)
+        val classes = schedule(course("08:00", "09:00"), course("11:00", "12:00"))
+        val day = todayWeek(classes, local.toLocalDate(), zone).last()
+        val due = ClassDeadline("报告", "光学", now("10:00").toInstant()) {}
+        val outside = due.copy(due = now("16:00").toInstant())
+        val rows = todayTimeline(day, emptyList(), local, listOf(outside, due))
+        assertSame(due, rows.filterIsInstance<TimelineRow.Event.Deadline>().single().task)
+        assertEquals(listOf("08:00", "10:00", "11:00").map { now(it).toInstant() },
+            rows.filterIsInstance<TimelineRow.Event>().map { it.start })
+        assertEquals(listOf(TimelineRow.Gap(now("09:00").toInstant(), now("11:00").toInstant())),
+            rows.filterIsInstance<TimelineRow.Gap>())
+    }
 }

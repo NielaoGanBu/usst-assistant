@@ -126,10 +126,12 @@ class Store(context: Context) {
             prefs.edit { putString(KEY_THEME, value) }
         }
 
+    var receivePreviews: Boolean
+        get() = prefs.getBoolean("receive_update_previews", false)
+        set(value) { prefs.edit { putBoolean("receive_update_previews", value) } }
+
     var updateUrl: String
-        get() = prefs.getString(KEY_UPDATE_URL, DEFAULT_UPDATE_URL).orEmpty()
-            .trim()
-            .ifBlank { DEFAULT_UPDATE_URL }
+        get() = normalizeUrlKeepPath(prefs.getString(KEY_UPDATE_URL, null).orEmpty())
         set(value) {
             val cleaned = value.trim().ifBlank { DEFAULT_UPDATE_URL }
             prefs.edit { putString(KEY_UPDATE_URL, normalizeUrlKeepPath(cleaned)) }
@@ -163,7 +165,8 @@ class Store(context: Context) {
         private val sharedEpoch = SessionEpoch()
         private val keyLock = Any()
         const val DEFAULT_BASE_URL = "https://1906.usst.edu.cn"
-        const val DEFAULT_UPDATE_URL = "https://ywcx.nyqking.top/lite/latest.json"
+        private const val LEGACY_UPDATE_URL = "https://ywcx.nyqking.top/lite/latest.json"
+        const val DEFAULT_UPDATE_URL = "https://github.com/NielaoGanBu/usst-assistant/releases/latest/download/latest.json"
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_BINDING = "school_binding_v1"
         private const val ALIAS = "tronclass_lite.school.v1"
@@ -191,7 +194,7 @@ class Store(context: Context) {
 
         fun normalizeUrlKeepPath(raw: String): String {
             val s = raw.trim()
-            if (s.isBlank()) return DEFAULT_UPDATE_URL
+            if (s.isBlank() || s == LEGACY_UPDATE_URL) return DEFAULT_UPDATE_URL
             // Preserve explicit schemes (even unsupported ones) for UpdatePolicy to reject.
             // A bare host:port is not a URI scheme.
             val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(s)

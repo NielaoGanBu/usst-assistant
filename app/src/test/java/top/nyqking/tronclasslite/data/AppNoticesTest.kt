@@ -112,11 +112,20 @@ class AppNoticesTest {
             Response.Builder().protocol(Protocol.HTTP_1_1).message("OK").code(200).request(req)
                 .body(result.toResponseBody((if (events) "text/event-stream" else "application/json").toMediaType())).build()
         }.build()
-        val http = NoticeHttp(client)
+        val caller = Thread.currentThread()
+        val initializations = CopyOnWriteArrayList<Thread>()
+        val http = NoticeHttp {
+            initializations += Thread.currentThread()
+            client
+        }
+        // Offline inbox access and constructing an event stream must not initialize TLS.
+        val events = http.changes()
+        assertTrue(initializations.isEmpty())
         assertEquals(1L, http.feed().revision)
-        assertEquals(42L, withTimeout(5000) { http.changes().first() })
+        assertEquals(42L, withTimeout(5000) { events.first() })
         assertEquals(-7L, http.test("f".repeat(24)).id)
         assertEquals(3, seen.size)
+        assertTrue("Only one client, initialized off the caller thread", initializations.single() !== caller)
         for (req in seen) {
             assertEquals("GET", req.method)
             assertTrue(req.url.toString().startsWith(NoticeCodec.ORIGIN))

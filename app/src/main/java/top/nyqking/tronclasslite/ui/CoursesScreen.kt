@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -61,14 +60,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -77,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseHubData
@@ -95,11 +93,11 @@ import top.nyqking.tronclasslite.data.QuestionnaireItem
 import top.nyqking.tronclasslite.data.RollcallItem
 
 @Composable
-internal fun rememberHomeBrowseState(): HomeBrowseState {
+internal fun rememberHomeBrowseState(school: Boolean = false): HomeBrowseState {
     val context = LocalContext.current
     return remember(context) {
         val prefs = context.getSharedPreferences("course_view", Context.MODE_PRIVATE)
-        HomeBrowseState(prefs.getBoolean("grid", false)) { next ->
+        HomeBrowseState(prefs.getBoolean("grid", school)) { next ->
             prefs.edit { putBoolean("grid", next) }
         }
     }
@@ -107,7 +105,8 @@ internal fun rememberHomeBrowseState(): HomeBrowseState {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
+internal fun CoursesScreen(app: AppState, browse: HomeBrowseState,
+    campus: top.nyqking.kb.ui.SchedulePages? = null, bottom: androidx.compose.ui.unit.Dp = 0.dp) {
     val p = LocalLiteColors.current
     var choosingTone by remember { mutableStateOf<Course?>(null) }
     choosingTone?.let { course ->
@@ -131,11 +130,22 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
     val tiles = motion.grid
     val transition = LocalCoverTransition.current
     val pull = rememberPullToRefreshState()
-    val padding = homePadding()
-    val refreshing = app.loadingCourses && all.isNotEmpty()
+    val padding = if (campus == null) homePadding() else androidx.compose.foundation.layout.PaddingValues(
+        start = LiteSize.page, top = 4.dp, end = LiteSize.page, bottom = bottom + 42.dp)
+    val assignments = remember(app.todos, all, query) { studyTasks(app.todos, all, query) }
+    val lessons = remember(campus?.nextClasses, all, app.selectedSemesterId) {
+        val current = app.semesters.firstOrNull { it.isActive }?.id
+        if (current != null && current != app.selectedSemesterId) emptyMap()
+        else campus?.nextClasses.orEmpty().mapNotNull { slot ->
+            findClassroomCourse(slot.originalCourse, all)?.let { it.id to slot }
+        }.groupBy({ it.first }, { it.second })
+    }
+    val now = minuteClock()
+    val integrated = campus != null
+    val refreshing = if (integrated) app.loadingCore else app.loadingCourses && all.isNotEmpty()
     val minCover = maxOf(136.dp, with(LocalDensity.current) { 112.sp.toDp() })
     val spacing = if (tiles) 12.dp else 8.dp
-    LiteElasticOverscrollBox(Modifier.fillMaxSize()) {
+    LiteElasticOverscrollBox(Modifier.fillMaxSize(), pullToRefresh = true) {
         PullToRefreshBox(
             isRefreshing = refreshing, state = pull,
             onRefresh = { app.refreshAll(userInitiated = true) },
@@ -150,23 +160,41 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val columns = if (!tiles) 1 else ((maxWidth - LiteSize.page * 2 + spacing) / (minCover + spacing))
                     .toInt().coerceAtLeast(1)
+                val courseState = browse.courses(tiles)
+                LaunchedEffect(integrated, app.studyTarget, app.tab, tiles) {
+                    if (integrated && app.tab in DockPage.Study && browse.lastStudyTarget != app.studyTarget) {
+                        courseState.scrollToItem(if (app.tab == LiteTab.Courses) 2 else 0)
+                        browse.lastStudyTarget = app.studyTarget
+                    }
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns), state = browse.courses(tiles), modifier = Modifier.fillMaxSize(),
                     contentPadding = padding, horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
                 ) {
+                    if (integrated) {
+                        item("study_search", span = { GridItemSpan(maxLineSpan) }) {
+                            PaperSearch(query, "搜索作业、课程或老师") { query = it }
+                        }
+                        item("study_tasks", span = { GridItemSpan(maxLineSpan) }) {
+                            StudyAssignments(app, assignments, query, now)
+                        }
+                    }
                     item("controls", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            if (integrated) {
+                                Text("课程", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = p.ink)
+                            }
                             Box(Modifier.weight(1f)) {
                                 if (app.semesters.isNotEmpty()) {
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
                                         color = p.card,
-                                        modifier = Modifier.widthIn(max = 220.dp).springClickable { showSemMenu = true },
+                                        modifier = Modifier.widthIn(max = 220.dp).heightIn(min = 48.dp).springClickable { showSemMenu = true },
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
@@ -217,7 +245,7 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                         }
 
                     }
-                    if (all.isNotEmpty() || query.isNotEmpty()) item("search", span = { GridItemSpan(maxLineSpan) }) {
+                    if (!integrated && (all.isNotEmpty() || query.isNotEmpty())) item("search", span = { GridItemSpan(maxLineSpan) }) {
                         PaperSearch(query, "搜索课程、教师或课程代码") { query = it }
                     }
                     if (courses.isNotEmpty()) item("course_count", span = { GridItemSpan(maxLineSpan) }) {
@@ -236,6 +264,9 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                             Spacer(Modifier.width(4.dp))
                             Text("长按管理课程", style = style, color = p.ink3)
                         }
+                    }
+                    if (integrated && app.courseError != null && all.isNotEmpty()) item("course_failure", span = { GridItemSpan(maxLineSpan) }) {
+                        StudyRetry("课程同步失败") { app.refreshAll(userInitiated = true) }
                     }
                     when {
                         app.loadingCourses && all.isEmpty() -> items(if (tiles) 4 else 6) {
@@ -275,7 +306,11 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                                     app.openCourse(course, originGrid = origin)
                                 }
                                 val pinned = course.id in display.pinned
-                                if (tiles) CourseCover(course, pinned, chooseTone, open)
+                                if (tiles) CourseCover(course, pinned, chooseTone, open, compact = integrated,
+                                    nextLesson = lessons[course.id]?.firstOrNull()?.let { slot ->
+                                        if (now in slot.startInstant.toEpochMilli() until slot.endInstant.toEpochMilli()) "正在上课"
+                                        else Fmt.shortDateTime(slot.startInstant.toString())
+                                    })
                                 else CourseRow(course, query, pinned, chooseTone, open)
                             }
                         }
@@ -376,10 +411,14 @@ fun CourseDetailScreen(
 ) {
     val p = LocalLiteColors.current
     val page = remember(app, course.id) { app.browsing.page(course) }
+    val moduleScope = rememberCoroutineScope()
     var section by page::section
     var chapterFilter by page::chapterFilter
     var interactFilter by page::interactFilter
     val collapsedModules = page.collapsedModules
+    val pending = remember(course.id, app.todos) {
+        studyTasks(app.todos.filter { it.courseId == course.id }, listOf(course), "")
+    }
     val cached = page.hub
     val hub = cached ?: CourseHubData()
     val loading = page.loading
@@ -435,10 +474,9 @@ fun CourseDetailScreen(
             .fillMaxSize()
             .background(p.canvas),
     ) {
-        GlassTopBar(
+        DetailTopBar(
             modifier = Modifier.trackCoverBar(LocalCoverTransition.current?.clip?.detailBar),
-            title = course.name,
-            subtitle = course.instructors.joinToString("、").ifBlank { course.code },
+            parent = app.parentLabel(),
             onBack = onBack,
             actions = {
                 GlassIconButton(
@@ -496,6 +534,28 @@ fun CourseDetailScreen(
                     }
                     CourseHero(course, cached?.stats?.completeness, visible)
                 }
+                if (pending.isNotEmpty()) item(key = "course_tasks") {
+                    GlassCard {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("待交作业", Modifier.padding(start = 16.dp, top = 14.dp), color = p.ink,
+                                fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            pending.forEach { task ->
+                                Row(Modifier.fillMaxWidth().springClickable {
+                                    app.openActivity(task.id, course.id, course.name)
+                                }.heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(task.title, Modifier.weight(1f), color = p.ink, fontSize = 16.sp,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val remaining = Fmt.remaining(task.endTime, minuteClock(), compact = true)
+                                    if (remaining != null) Text(remaining.text, color = if (remaining.urgent || remaining.overdue) p.signal else p.ink2,
+                                        fontSize = 14.sp, modifier = Modifier.widthIn(max = 148.dp))
+                                    LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 14.dp)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (cached == null) {
                     if (errMsg == null) {
                         items(5) { i ->
@@ -536,7 +596,7 @@ fun CourseDetailScreen(
                                 HeroStatColumn(
                                     label = "课堂出勤率",
                                     value = if (attendancePct >= 0) "$attendancePct%" else "暂无",
-                                    valueColor = if (attendancePct >= 80 || attendancePct < 0) p.ok else p.amber,
+                                    valueColor = when { attendancePct < 0 -> p.ink2; attendancePct >= 80 -> p.ok; else -> p.amber },
                                     modifier = Modifier.weight(1f),
                                 )
                                 Box(Modifier.width(0.6.dp).height(26.dp).background(p.line))
@@ -551,58 +611,49 @@ fun CourseDetailScreen(
                     }
                 }
 
-                // 2. 克制统一的 2×3 Bento 功能矩阵
-                item(key = "course_bento_grid") {
-                    val order = app.sectionOrder
-                    val selectedIndex = order.indexOf(section)
-                    val column by animateFloatAsState((selectedIndex % 3).toFloat(), spring(.74f, 360f), label = "tile_x")
-                    val row by animateFloatAsState((selectedIndex / 3).toFloat(), spring(.74f, 360f), label = "tile_y")
-                    Column(
-                        modifier = Modifier.drawBehind {
-                            val gap = LiteSize.gap.toPx()
-                            val tile = Size((size.width - gap * 2) / 3f, (size.height - gap) / 2f)
-                            val radius = CornerRadius(LiteSize.card.toPx())
-                            fun origin(x: Float, y: Float) = Offset(x * (tile.width + gap), y * (tile.height + gap))
-                            repeat(order.size) {
-                                drawRoundRect(p.card, origin((it % 3).toFloat(), (it / 3).toFloat()), tile, radius)
+                item(key = "course_sections") {
+                    GlassCard {
+                        app.sectionOrder.forEachIndexed { index, tile ->
+                            val count = when (tile) {
+                                CourseSection.Chapters -> "${chapterActivities.size} 项"
+                                CourseSection.Exams -> "${hub.exams.size} 场"
+                                CourseSection.Forum -> "${hub.forumCategories.size} 板块"
+                                CourseSection.Interact -> "${hub.questionnaires.size + hub.interactions.size} 项"
+                                CourseSection.Bulletins -> "${hub.bulletins.size} 条"
+                                CourseSection.Rollcalls -> if (attendancePct >= 0) {
+                                    "$attendancePct% · ${hub.rollcalls.size} 次"
+                                } else "${hub.rollcalls.size} 次"
                             }
-                            val point = origin(column, row)
-                            drawRoundRect(p.primarySoft, point, tile, radius)
-                            drawRoundRect(p.primary.copy(alpha = if (p.dark) .35f else .28f), point, tile, radius,
-                                style = Stroke(1.5.dp.toPx()))
-                        },
-                        verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
-                    ) {
-                        order.chunked(3).forEach { tiles ->
+                            val live = when (tile) {
+                                CourseSection.Interact -> liveInteractions.isNotEmpty()
+                                CourseSection.Rollcalls -> liveRollcalls.isNotEmpty()
+                                else -> false
+                            }
+                            if (index > 0) {
+                                Box(Modifier.fillMaxWidth().padding(start = 50.dp).height(.5.dp).background(p.line))
+                            }
+                            val active = section == tile
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(LiteSize.gap),
+                                Modifier.fillMaxWidth().semantics { role = Role.Tab; selected = active }
+                                    .background(if (active) p.primarySoft else Color.Transparent)
+                                    .springClickable(scaleTarget = .985f) {
+                                        section = tile
+                                        // At large font sizes the six rows can fill an entire screen.
+                                        val modules = page.list.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.key == "course_sections" }
+                                        if (modules != null) moduleScope.launch {
+                                            page.list.animateScrollToItem(modules.index + 1)
+                                        }
+                                    }.heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                tiles.forEach { tile ->
-                                    val count = when (tile) {
-                                        CourseSection.Chapters -> "${chapterActivities.size} 项"
-                                        CourseSection.Exams -> "${hub.exams.size} 场"
-                                        CourseSection.Forum -> "${hub.forumCategories.size} 板块"
-                                        CourseSection.Interact -> "${hub.questionnaires.size + hub.interactions.size} 项"
-                                        CourseSection.Bulletins -> "${hub.bulletins.size} 条"
-                                        CourseSection.Rollcalls -> if (attendancePct >= 0) {
-                                            "$attendancePct% · ${hub.rollcalls.size}次"
-                                        } else "${hub.rollcalls.size} 次"
-                                    }
-                                    BentoNavTile(
-                                        title = tile.label,
-                                        countText = count,
-                                        icon = tile.icon,
-                                        selected = section == tile,
-                                        hasLiveDot = when (tile) {
-                                            CourseSection.Interact -> liveInteractions.isNotEmpty()
-                                            CourseSection.Rollcalls -> liveRollcalls.isNotEmpty()
-                                            else -> false
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { section = tile },
-                                    )
-                                }
+                                LiteIconView(tile.icon, if (active) p.primary else p.ink2, size = 22.dp)
+                                Text(tile.label, Modifier.weight(1f), color = if (active) p.primary else p.ink,
+                                    fontSize = 16.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                                if (live) SignalDot()
+                                Text(count, Modifier.widthIn(max = 110.dp), color = p.ink2, fontSize = 14.sp)
+                                LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 14.dp)
                             }
                         }
                     }
@@ -1239,55 +1290,6 @@ private fun HeroStatColumn(
 }
 
 @Composable
-private fun BentoNavTile(
-    title: String,
-    countText: String,
-    icon: LiteIcon,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    hasLiveDot: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val p = LocalLiteColors.current
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        modifier = modifier.springClickable(scaleTarget = .98f, onClick = onClick),
-        shape = shape,
-        color = Color.Transparent,
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LiteIconView(icon, if (selected) p.primary else p.ink2, size = 20.dp)
-                if (hasLiveDot) {
-                    if (icon == LiteIcon.Attendance) SignalDot()
-                    else Box(Modifier.size(6.dp).background(p.accent, CircleShape))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = title,
-                color = if (selected) p.primary else p.ink,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = countText,
-                color = p.ink3,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
 private fun FilterChipPill(
     label: String,
     selected: Boolean,
@@ -1662,7 +1664,7 @@ private fun ActivityRowCard(act: ActivityItem, onClick: () -> Unit) {
         "material", "online_video" -> p.accent to p.accentSoft
         else -> p.ink2 to p.cardAlt
     }
-    val rem = remember(act.deadline, minuteClock()) { Fmt.remaining(act.deadline) }
+    val rem = Fmt.remaining(act.deadline, minuteClock(), compact = true)
     GlassCard(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),

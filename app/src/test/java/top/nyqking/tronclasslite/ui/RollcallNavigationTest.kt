@@ -15,6 +15,14 @@ class RollcallNavigationTest {
         assertFalse(navigation.consume(1, signedIn = true, updateVisible = false))
     }
 
+    @Test fun pendingPaymentKeepsOnlyTheLatestNotificationUntilTheOrderIsReleased() {
+        val navigation = RollcallNavigation()
+        assertFalse(navigation.consume(1, signedIn = true, updateVisible = false, paymentHeld = true))
+        assertFalse(navigation.consume(2, signedIn = true, updateVisible = false, paymentHeld = true))
+        assertTrue(navigation.consume(2, signedIn = true, updateVisible = false, paymentHeld = false))
+        assertFalse(navigation.consume(2, signedIn = true, updateVisible = false, paymentHeld = false))
+    }
+
     @Test fun coldLaunchWaitsForAccountAndAnyForcedUpdate() {
         val navigation = RollcallNavigation()
         assertFalse(navigation.consume(1, signedIn = false, updateVisible = false))

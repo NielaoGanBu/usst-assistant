@@ -21,14 +21,37 @@ def require(condition, message):
         raise ValueError(message)
 
 
+VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+PREVIEW = re.compile(rf"({VERSION.pattern})-preview\.([1-9][0-9]*)")
+
+
+def semver(value):
+    require(VERSION.fullmatch(value), "expected an unprefixed x.y.z version")
+    return tuple(map(int, value.split(".")))
+
+
+def release_version(name, code):
+    require(type(code) is int and 0 < code <= 2_100_000_000, "invalid versionCode")
+    preview = PREVIEW.fullmatch(name)
+    if preview:
+        require(int(preview[2]) == code and code < 2_100_000_000, "preview must embed versionCode and leave room for stable")
+        return semver(preview[1]), True
+    return semver(name), False
+
+
 def verify(manifest, directory, tools, previous):
     version = manifest["versionName"]
     code = manifest["versionCode"]
-    require(re.fullmatch(r"\d+\.\d+\.\d+", version, re.ASCII), "invalid versionName")
-    require(type(code) is int and code > 0, "invalid versionCode")
+    base, preview = release_version(version, code)
+    if preview:
+        require(manifest.get("applicationId") == PACKAGE and manifest.get("prerelease") is True and
+                manifest["force"] is False, "preview must be an optional update of the original app")
+    else:
+        require(manifest.get("prerelease", False) is False, "stable cannot be a prerelease")
     if previous is not None:
+        prior, was_preview = release_version(previous["versionName"], previous["versionCode"])
         require(code > previous["versionCode"], "versionCode must increase")
-        require(tuple(map(int, version.split("."))) > tuple(map(int, previous["versionName"].split("."))),
+        require(base > prior or (was_preview and base == prior),
                 "versionName must increase for GitHub Releases clients")
     datetime.date.fromisoformat(manifest["publishedAt"])
     require(type(manifest["force"]) is bool, "force must be boolean")
@@ -40,15 +63,17 @@ def verify(manifest, directory, tools, previous):
     apk = directory / filename
     require(0 < apk.stat().st_size <= 128 * 1024 * 1024, "unexpected APK size")
     require(hashlib.sha256(apk.read_bytes()).hexdigest() == manifest["sha256"], "APK SHA-256 mismatch")
+    apksigner = tools / ("apksigner.bat" if os.name == "nt" else "apksigner")
     signing = subprocess.check_output(
-        [tools / "apksigner", "verify", "--verbose", "--print-certs", apk], text=True
+        [apksigner, "verify", "--verbose", "--print-certs", apk], text=True
     )
     for scheme in ("v2", "v3"):
         require(re.search(rf"^Verified using {scheme} scheme .*: true$", signing, re.M),
                 f"missing {scheme} signature")
     fingerprints = re.findall(r"^.*(?:Signer|signer)[^:]*:?\s*certificate SHA-256 digest: (\w+)$", signing, re.M)
     require(fingerprints == [CERT], "not signed with the Lite release certificate")
-    badging = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
+    # aapt2 emits UTF-8 application labels independently of the Windows console code page.
+    badging = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], encoding="utf-8")
     require(badging.startswith(f"package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'"),
             "manifest and APK package/version mismatch")
     require("application-debuggable" not in badging.splitlines(), "debuggable package")

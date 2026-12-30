@@ -3,6 +3,7 @@ package top.nyqking.tronclasslite.ui
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -19,48 +20,41 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -68,23 +62,28 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,6 +108,7 @@ import top.nyqking.kb.CampusSession
 import top.nyqking.kb.ui.ProvideZhuliWallet
 import top.nyqking.kb.ui.ScheduleHost
 import top.nyqking.kb.ui.SchedulePages
+import top.nyqking.kb.ui.CampusModalBottomSheet
 import top.nyqking.tronclasslite.BuildConfig
 import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.RollcallWatch
@@ -116,9 +116,8 @@ import top.nyqking.tronclasslite.data.AccountPreferences
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.AppUpdateInfo
-import top.nyqking.tronclasslite.data.NoticeCenter
-import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.AppUpdater
+import top.nyqking.tronclasslite.data.UpdatePolicy
 import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
 import top.nyqking.tronclasslite.data.CachedHome
@@ -131,6 +130,7 @@ import top.nyqking.tronclasslite.data.ForumCategoryItem
 import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.HomeRefresh
 import top.nyqking.tronclasslite.data.HomeSnapshot
+import top.nyqking.tronclasslite.data.NoticeCenter
 import top.nyqking.tronclasslite.data.QrRollcallPayload
 import top.nyqking.tronclasslite.data.RollcallItem
 import top.nyqking.tronclasslite.data.SessionExpiredException
@@ -142,6 +142,8 @@ import top.nyqking.tronclasslite.data.UserInfo
 import top.nyqking.tronclasslite.data.accountKey
 import top.nyqking.tronclasslite.data.refreshError
 import top.nyqking.wallet.WhxinnaWalletAccess
+import top.nyqking.wallet.WalletAccess
+import androidx.compose.ui.draw.drawBehind
 
 /** 回到前台时，作业和课程超过这个时间没更新就在后台同步一次。 */
 private const val REFRESH_AFTER = 5 * 60_000L
@@ -150,8 +152,8 @@ private const val REFRESH_AFTER = 5 * 60_000L
 internal class RollcallNavigation {
     private var consumed = 0
 
-    fun consume(request: Int, signedIn: Boolean, updateVisible: Boolean): Boolean {
-        if (request <= consumed || !signedIn || updateVisible) return false
+    fun consume(request: Int, signedIn: Boolean, updateVisible: Boolean, paymentHeld: Boolean = false): Boolean {
+        if (request <= consumed || !signedIn || updateVisible || paymentHeld) return false
         consumed = request
         return true
     }
@@ -159,6 +161,7 @@ internal class RollcallNavigation {
 
 sealed interface Route {
     data object Home : Route
+    enum class Profile : Route { Main, Account, Reminder, Background, About }
     data object RollcallPage : Route
     data class CoursePage(val course: Course, val originGrid: Boolean? = null) : Route
     data class ActivityPage(
@@ -193,7 +196,13 @@ sealed interface ScanTarget {
     data class RollcallQr(val rollcallId: Long, val courseName: String) : ScanTarget
 }
 
-class AppState internal constructor(val store: Store, initialHome: HomeSnapshot = HomeSnapshot()) {
+class AppState internal constructor(
+    val store: Store,
+    initialHome: HomeSnapshot = HomeSnapshot(),
+    private val lookupUpdate: suspend (String, Boolean) -> UpdateCheckResult = { source, previews ->
+        AppUpdater.check(source, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, previews)
+    },
+) {
     internal val messages by lazy { NoticeCenter.get(store.application) }
     internal var messageTarget by mutableStateOf<Long?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -201,7 +210,8 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     internal val scanActions = ScanActions(scope, store.sessionEpoch::capture,
         answer = { api.answerQrRollcall(it.rollcallId, it.data) },
         refresh = { loadRollcalls(quiet = true) })
-    private val shares = ShareCopies(File(store.application.cacheDir, "shares"))
+    // 清理和导出都在 IO 线程中首次访问目录，避免 AppState 创建时再次探测磁盘。
+    private val shares by lazy { ShareCopies(File(store.application.cacheDir, "shares")) }
     private var shareCleanup: Job? = null
 
     private fun scheduleShareCleanup() {
@@ -262,7 +272,8 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     internal var opening by mutableStateOf(false)
         private set
     /** 正在显示缓存，账号还没有联网核实过。 */
-    private var unverified = false
+    internal var unverified by mutableStateOf(false)
+        private set
     private var verifyJob: Job? = null
     private var savedHome: CachedHome? = null
     private var saveJob: Job? = null
@@ -285,12 +296,18 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         tab = if (CampusSession.isUsst(site)) LiteTab.Today else LiteTab.Rollcall
     }
 
+    internal var lastToday by mutableStateOf(LiteTab.Today)
+        private set
+    internal var shortcutId by mutableStateOf<Long?>(null)
+    internal var inlineRollcallId by mutableStateOf<Long?>(null)
+    internal var studyTarget by mutableIntStateOf(0)
     internal var lastStudy by mutableStateOf(LiteTab.Tasks)
         private set
     private var selectedTab by mutableStateOf(if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall)
     var tab: LiteTab
         get() = selectedTab
         set(value) {
+            if (value in DockPage.Today) lastToday = value
             if (value in DockPage.Study) lastStudy = value
             selectedTab = value
         }
@@ -340,6 +357,9 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     var notice by mutableStateOf<String?>(null)
 
     var updateUrl by mutableStateOf(store.updateUrl)
+        private set
+    var receivePreviews by mutableStateOf(store.receivePreviews)
+        private set
     var checkingUpdate by mutableStateOf(false)
     var availableUpdate by mutableStateOf<AppUpdateInfo?>(null)
     var showUpdateSheet by mutableStateOf(false)
@@ -476,6 +496,8 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         restoreFailed = false
         backStack = listOf(Route.Home)
         lastStudy = LiteTab.Tasks
+        shortcutId = null
+        inlineRollcallId = null
         tab = if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall
         showNotice(if (sealed == null) "设备安全存储不可用，下次需重新登录" else "欢迎回来，${info.name}")
         refreshAll()
@@ -504,6 +526,8 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         user = null
         offlineProfile = null
         lastStudy = LiteTab.Tasks
+        shortcutId = null
+        inlineRollcallId = null
         pendingScheduleShare = null
         tab = if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall
         notice = null
@@ -526,48 +550,66 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     }
 
     private var updateGeneration = 0L
+    private var updateJob: Job? = null
 
-    fun updateSourceUrl(url: String) {
+    private fun invalidateUpdate() {
         updateGeneration++
+        updateJob?.cancel()
         checkingUpdate = false
         availableUpdate = null
         showUpdateSheet = false
+        if (notice == lastUpdateStatus) notice = null
+        lastUpdateStatus = null
+    }
+
+    fun updateSourceUrl(url: String) {
+        invalidateUpdate()
         store.updateUrl = url
         updateUrl = store.updateUrl
-        lastUpdateStatus = null
+    }
+
+    fun changePreviewPreference(enabled: Boolean) {
+        if (enabled == receivePreviews) return
+        invalidateUpdate()
+        store.receivePreviews = enabled
+        receivePreviews = enabled
+        checkUpdate(silent = true)
     }
 
     fun checkUpdate(silent: Boolean = false) {
         if (checkingUpdate) return
         checkingUpdate = true
         val generation = updateGeneration
-        val source = store.updateUrl
-        scope.launch {
+        val source = updateUrl
+        val previews = receivePreviews
+        updateJob = scope.launch {
             try {
-                val res = AppUpdater.check(source, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                val res = lookupUpdate(source, previews)
                 if (generation != updateGeneration) return@launch
                 when (res) {
                     is UpdateCheckResult.Available -> {
                         availableUpdate = res.info
-                        lastUpdateStatus = "发现新版本 v${res.info.versionName}"
+                        val kind = if (res.info.prerelease) "测试版" else "新版本"
+                        lastUpdateStatus = "发现$kind v${res.info.versionName}"
                         val skipped = silent && !res.info.force && store.ignoredUpdateVersion == res.info.versionName
-                        if (!skipped) {
-                            showUpdateSheet = true
-                        }
+                        showUpdateSheet = !skipped
                     }
                     is UpdateCheckResult.UpToDate -> {
                         availableUpdate = null
-                        lastUpdateStatus = "已是最新版 v${res.currentVersionName}"
-                        if (!silent) {
-                            showNotice("当前已是最新版 v${res.currentVersionName}")
+                        showUpdateSheet = false
+                        lastUpdateStatus = when {
+                            !previews && UpdatePolicy.previewCode(res.currentVersionName) != null -> "暂无更高版本的正式版"
+                            previews && source == Store.DEFAULT_UPDATE_URL -> "正式版与测试版均无可用更新"
+                            previews -> "当前更新源暂无可用更新"
+                            else -> "已是最新版 v${res.currentVersionName}"
                         }
+                        if (!silent) showNotice(lastUpdateStatus.orEmpty())
                     }
                     is UpdateCheckResult.Failed -> {
                         availableUpdate = null
-                        if (!silent) {
-                            lastUpdateStatus = res.message
-                            showNotice(res.message)
-                        }
+                        showUpdateSheet = false
+                        lastUpdateStatus = res.message
+                        if (!silent) showNotice(res.message)
                     }
                 }
             } finally {
@@ -614,7 +656,24 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     fun openWebPortal(title: String, subtitle: String, url: String) =
         push(Route.WebPortalPage(title, subtitle, url))
 
+    fun closeProfile() {
+        if (currentRoute is Route.Profile) backStack = backStack.dropLastWhile { it is Route.Profile }
+    }
+
+    fun quickRollcall(item: RollcallItem?) {
+        if (user == null) return
+        if (item?.kind == top.nyqking.tronclasslite.data.RollcallKind.QR) {
+            openScan(ScanTarget.RollcallQr(item.id, item.courseName))
+        } else {
+            openRollcall()
+            shortcutId = item?.id
+        }
+    }
+
     fun openRollcall(refresh: Boolean = false) {
+        closeProfile()
+        shortcutId = null
+        inlineRollcallId = null
         if (user == null) return
         if (CampusSession.isUsst(site)) {
             // 不丢弃原来的学习分段、课程详情和课表周次，连续通知也只保留一个签到页。
@@ -761,6 +820,33 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     }
 }
 
+/** 本地存储就绪前后共用同一版式，图标不因主题加载上下跳动。 */
+@Composable
+internal fun StartupSplash(connecting: Boolean, themeReady: Boolean = true) {
+    val p = LocalLiteColors.current
+    val ink = if (!themeReady && androidx.compose.foundation.isSystemInDarkTheme()) Color.White else p.ink
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CampusMark(64.dp)
+            Spacer(Modifier.height(16.dp))
+            Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = ink)
+            Spacer(Modifier.height(6.dp))
+            // 仅校验学校会话确实需要等候时，才创建进度动画。
+            Box(Modifier.heightIn(min = 41.dp)) {
+                if (connecting) {
+                    var waiting by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { delay(600); waiting = true }
+                    if (waiting) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("正在连接学校…", style = MaterialTheme.typography.bodyMedium, color = p.ink3)
+                        Spacer(Modifier.height(18.dp))
+                        LinearProgressIndicator(Modifier.width(64.dp).height(3.dp), color = p.primary, trackColor = p.cardAlt)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun TronClassLiteRoot(
@@ -773,7 +859,17 @@ fun TronClassLiteRoot(
     noticeTarget: Long? = null,
     onNoticeHandled: () -> Unit = {},
 ) {
-    val app = remember { AppState(store) }
+    val app = androidx.compose.runtime.saveable.rememberSaveable(store,
+        saver = androidx.compose.runtime.saveable.Saver<AppState, String>(
+            save = { it.tab.name + "|" + it.lastToday.name },
+            restore = { saved ->
+                AppState(store).apply {
+                    tab = LiteTab.valueOf(saved.substringAfter('|'))
+                    tab = LiteTab.valueOf(saved.substringBefore('|'))
+                }
+            },
+        ),
+    ) { AppState(store) }
 
     LaunchedEffect(Unit) { app.start() }
     LaunchedEffect(app.booting) {
@@ -816,7 +912,7 @@ fun TronClassLiteRoot(
 
     LaunchedEffect(app.notice) {
         if (app.notice != null) {
-            delay(2_600)
+            delay(2_200)
             app.notice = null
         }
     }
@@ -859,48 +955,65 @@ internal fun ClassroomContent(
     relayDigest: String = BuildConfig.USST_RELAY_DIGEST,
     relayHost: String = "",
     relayIp: String = "",
+    clock: java.time.Clock? = null,
+    walletProvider: @Composable (String) -> WalletAccess = { profile ->
+        val context = LocalContext.current.applicationContext
+        val access = remember(context, profile) { WhxinnaWalletAccess(context, profile) }
+        DisposableEffect(access) { onDispose { access.close() } }
+        access
+    },
 ) {
     TronClassLiteTheme(themeMode = app.themeMode, courseTones = app.courseTones) {
         val usst = CampusSession.isUsst(app.site)
         val classroomProfile = remember(usst, app.site, app.user?.id) {
             app.user?.id?.takeIf { usst && it > 0 }?.let { accountKey(app.site, it) }
         }
-        val walletContext = LocalContext.current.applicationContext
-        val walletAccess = remember(classroomProfile) {
-            classroomProfile?.let { WhxinnaWalletAccess(walletContext, it) }
-        }
-        DisposableEffect(walletAccess) {
-            onDispose { walletAccess?.close() }
-        }
+        val walletAccess = classroomProfile?.let { walletProvider(it) }
         val hostContent: @Composable () -> Unit = {
             ScheduleHost(
-            enabled = usst,
-            relayDigest = relayDigest,
-            relayHost = relayHost,
-            relayIp = relayIp,
-            classroomProfile = classroomProfile ?: app.offlineProfile,
-            offlineRestore = app.restoreFailed && app.user == null,
-            showingHome = app.currentRoute == Route.Home,
-            allowSharePreview = app.currentRoute !is Route.ScanPage && app.currentRoute != Route.RollcallPage,
-            showingWeek = app.tab == LiteTab.Schedule && app.currentRoute == Route.Home,
-            showingCampus = app.tab == LiteTab.Tools && app.currentRoute == Route.Home,
-            dark = LocalLiteColors.current.dark,
-            themeMode = app.themeMode,
-            onTheme = app::updateTheme,
-            requestedShare = app.pendingScheduleShare,
-            onConsumeShare = { app.pendingScheduleShare = null },
-            appVersion = BuildConfig.VERSION_NAME,
-            onShowToast = app::showNotice,
-            onLogout = app::logout,
-            onNavigateWeek = { app.tab = LiteTab.Schedule },
-            resumeCount = app.resumeCount,
-            foreground = foreground,
-            classroomSummary = { ClassroomSummary(app) },
-            classroomCourse = { slot ->
-                val current = app.semesters.firstOrNull { it.isActive }?.id
-                if (app.user == null || (current != null && current != app.selectedSemesterId)) null
-                else findClassroomCourse(slot, app.courses)?.let { course -> { app.openCourse(course) } }
-            },
+                enabled = usst,
+                relayDigest = relayDigest,
+                relayHost = relayHost,
+                relayIp = relayIp,
+                classroomProfile = classroomProfile ?: app.offlineProfile,
+                offlineRestore = app.restoreFailed && app.user == null,
+                showingHome = app.currentRoute == Route.Home || app.currentRoute == Route.Profile.Main ||
+                    app.currentRoute == Route.Profile.Account,
+                allowSharePreview = app.currentRoute !is Route.ScanPage && app.currentRoute != Route.RollcallPage,
+                showingWeek = app.tab == LiteTab.Schedule && app.currentRoute == Route.Home,
+                showingCampus = app.tab == LiteTab.Tools && app.currentRoute == Route.Home,
+                campusUnderScanner = app.tab == LiteTab.Tools &&
+                    (app.currentRoute as? Route.ScanPage)?.target == ScanTarget.Unified,
+                dark = LocalLiteColors.current.dark,
+                themeMode = app.themeMode,
+                onTheme = app::updateTheme,
+                requestedShare = app.pendingScheduleShare,
+                onConsumeShare = { app.pendingScheduleShare = null },
+                appVersion = BuildConfig.VERSION_NAME,
+                onShowToast = app::showNotice,
+                onLogout = app::logout,
+                onNavigateWeek = { app.tab = LiteTab.Schedule },
+                resumeCount = app.resumeCount,
+                foreground = foreground,
+                classroomSummary = { date -> DeadlineFooter(app, date) },
+                deadlines = remember(app.user, app.todos) {
+                    if (app.user == null) emptyList() else app.todos.mapNotNull { todo ->
+                        Fmt.parseInstant(todo.endTime)?.let { due ->
+                            top.nyqking.kb.ClassDeadline(todo.title, todo.courseName, due) {
+                                app.openActivity(todo.id, todo.courseId, todo.courseName)
+                            }
+                        }
+                    }
+                },
+                clock = clock,
+                attendance = { slot, now -> app.slotAttendance(slot, now) },
+                onNavigateDay = { app.tab = LiteTab.Today },
+                onNavigateReminder = { app.push(Route.Profile.Reminder) },
+                classroomCourse = { slot ->
+                    val current = app.semesters.firstOrNull { it.isActive }?.id
+                    if (app.user == null || (current != null && current != app.selectedSemesterId)) null
+                    else findClassroomCourse(slot, app.courses)?.let { course -> { app.openCourse(course) } }
+                },
             ) { campus ->
                 CompositionLocalProvider(LocalCampusTimeMillis provides campus.timeMillis) {
                     CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled, foreground, onNotificationRefresh)
@@ -909,7 +1022,7 @@ internal fun ClassroomContent(
         }
         // Keep one stable composition branch while login changes; swapping wrapper composables here
         // would discard ScheduleHost's in-flight offline rollcall and editor state.
-        val bathScanner: top.nyqking.kb.ui.BathScanner = { accept, close ->
+        val bathScanner: top.nyqking.kb.ui.BathScanner = { accept, manual, close ->
             androidx.compose.ui.window.Dialog(
                 onDismissRequest = close,
                 properties = androidx.compose.ui.window.DialogProperties(
@@ -917,7 +1030,7 @@ internal fun ClassroomContent(
                     securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn,
                 ),
             ) {
-                ScanScreen(app, ScanTarget.BathDevice, onDeviceCode = accept, onClose = close)
+                ScanScreen(app, ScanTarget.BathDevice, onDeviceCode = accept, onManual = manual, onClose = close)
             }
         }
         androidx.compose.runtime.CompositionLocalProvider(top.nyqking.kb.ui.LocalBathScanner provides bathScanner) {
@@ -940,12 +1053,17 @@ private fun CampusContent(
 ) {
     val p = LocalLiteColors.current
     val tabs = DockPage.pages(usst)
-    val windowWidth = LocalWindowInfo.current.containerSize.width
-    val compactHeader = with(LocalDensity.current) { windowWidth.toDp() < 365.dp || fontScale > 1.15f }
+    fun DockPage.destination() = target(if (this == DockPage.Today) app.lastToday else app.lastStudy)
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var reauth by remember(app.user, campus.cached) { mutableStateOf(false) }
     var afterSignIn by remember(app.site, campus.cached) { mutableStateOf<LiteTab?>(null) }
     val offline = app.user == null && campus.cached && usst
     val showHome = app.user != null || offline
+    // Report the first usable local screen, never the splash. Cached data need not wait for network verification.
+    val waitingForHome by rememberUpdatedState(
+        app.opening || (app.booting && !offline) || !campus.ready,
+    )
+    ReportDrawnWhen { !waitingForHome }
     fun resumeAfterLogin(target: LiteTab) {
         afterSignIn = target
         if (app.restoreFailed) app.start() else reauth = true
@@ -972,36 +1090,47 @@ private fun CampusContent(
         }
         onDispose { }
     }
-    var showSettings by remember(app.user) { mutableStateOf(false) }
     var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
     var showAttendance by remember(app.user) { mutableStateOf(false) }
     val messages by app.messages.inbox.collectAsState()
+    var profileOwner by remember { mutableStateOf(app.user?.id) }
+    LaunchedEffect(app.user?.id) {
+        if (profileOwner != app.user?.id) {
+            app.closeProfile()
+            profileOwner = app.user?.id
+        }
+    }
 
     // Even a tapped system notification must wait for the camera, cashier or an order.
     // The message list remains reachable when deliberately opened from settings.
     val deferTarget = app.messageTarget != 0L && (app.currentRoute is Route.ScanPage || campus.noticesHeld)
     LaunchedEffect(app.messageTarget, deferTarget) {
         if (app.messageTarget != null && !deferTarget) {
-            showSettings = false
+            if (app.messageTarget != 0L) app.closeProfile()
             showAttendance = false
             showUpdateSourceDialog = false
             campus.dismissForNavigation()
         }
     }
 
-    LaunchedEffect(requestedPage, showHome) {
-        if (requestedPage != null && showHome) {
-            if (tabs.any { requestedPage in it }) {
+    // Pending water orders already hold messages. A deep link must not
+    // pop their route or change the pager behind the leave-confirmation dialog either.
+    val paymentHeld = campus.noticesHeld && app.currentRoute is Route.ScanPage
+    val pageTarget = requestedPage.takeUnless { paymentHeld }
+    LaunchedEffect(pageTarget, showHome) {
+        if (pageTarget != null && showHome) {
+            if (tabs.any { pageTarget in it }) {
                 app.backStack = listOf(Route.Home)
                 campus.dismissForNavigation()
                 app.messageTarget = null
                 showAttendance = false
-                showSettings = false
+                if (pageTarget in DockPage.Today) campus.resetDate()
                 showUpdateSourceDialog = false
                 reauth = false
                 afterSignIn = null
-                app.tab = requestedPage
-                if (requestedPage == LiteTab.Tools) campus.openSelection()
+                app.tab = pageTarget
+                if (pageTarget in DockPage.Study) app.studyTarget++
+                if (pageTarget == LiteTab.Tools) campus.openSelection()
             }
             onPageHandled()
         }
@@ -1009,10 +1138,11 @@ private fun CampusContent(
 
     val navigation = remember { RollcallNavigation() }
     val updateVisible = app.showUpdateSheet && app.availableUpdate != null
-    LaunchedEffect(rollcallRequest, app.user, updateVisible) {
-        if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
+    LaunchedEffect(rollcallRequest, app.user, updateVisible, paymentHeld) {
+        if (navigation.consume(rollcallRequest, app.user != null, updateVisible, paymentHeld)) {
             app.messageTarget = null
-            showSettings = false
+            if (!campus.editing) campus.dismissForNavigation()
+            app.closeProfile()
             showAttendance = false
             showUpdateSourceDialog = false
             reauth = false
@@ -1022,7 +1152,7 @@ private fun CampusContent(
         }
     }
 
-    BackHandler(enabled = app.backStack.size > 1) {
+    BackHandler(enabled = app.backStack.size > 1 && !(app.currentRoute is Route.Profile && campus.hasOverlay && app.currentRoute != Route.Profile.Reminder)) {
         app.pop()
     }
 
@@ -1033,24 +1163,7 @@ private fun CampusContent(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         when {
-            app.opening || (app.booting && !offline) || (!campus.ready && app.user == null) -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CampusMark(64.dp)
-                        Spacer(Modifier.height(16.dp))
-                        Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
-                        Spacer(Modifier.height(6.dp))
-                        // 有缓存时这一页只停留一瞬，文字和进度条等确实要等了再出现。
-                        var waiting by remember { mutableStateOf(false) }
-                        LaunchedEffect(Unit) { delay(600); waiting = true }
-                        Column(Modifier.alpha(if (waiting) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("正在连接学校…", style = MaterialTheme.typography.bodyMedium, color = p.ink3)
-                            Spacer(Modifier.height(18.dp))
-                            LinearProgressIndicator(Modifier.width(64.dp).height(3.dp), color = p.primary, trackColor = p.cardAlt)
-                        }
-                    }
-                }
-            }
+            waitingForHome -> StartupSplash(connecting = app.booting && !app.opening && !offline)
 
             app.restoreFailed && !offline -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1075,9 +1188,9 @@ private fun CampusContent(
 
             // 会话更新时连同转场中的旧页面、首页滚动位置和搜索条件一起丢弃。
             else -> key(app.browsing.session, app.user?.id, usst) {
-                val browse = rememberHomeBrowseState()
+                val browse = rememberHomeBrowseState(usst)
                 val homeState = rememberSaveableStateHolder()
-                val selectedPage = tabs.indexOfFirst { requestedPage != null && requestedPage in it }
+                val selectedPage = tabs.indexOfFirst { pageTarget != null && pageTarget in it }
                     .takeIf { it >= 0 } ?: tabs.indexOfFirst { app.tab in it }.coerceAtLeast(0)
                 val pagerState = rememberPagerState(
                     initialPage = selectedPage,
@@ -1096,7 +1209,7 @@ private fun CampusContent(
                     // 首帧只是初始位置，不是一次手势。不能把它写回并盖掉冷启动组件的指定目标。
                     // settledPage 可能先于惯性滚动结束变化。一起观察停止状态，否则刚滑完的下一次点击会回到旧页。
                     snapshotFlow { if (pagerState.isScrollInProgress) null else pagerState.currentPage }.drop(1).collect { page ->
-                        if (page != null) app.tab = tabs[page].target(app.lastStudy)
+                        if (page != null) app.tab = tabs[page].destination()
                     }
                 }
 
@@ -1117,7 +1230,7 @@ private fun CampusContent(
                 val visibleCourses = rememberVisibleCourses(browse.courses(browse.grid), clip)
                 val pagerOnCourses by remember(pagerState, tabs) {
                     derivedStateOf {
-                        !pagerState.isScrollInProgress && app.tab == LiteTab.Courses &&
+                        !pagerState.isScrollInProgress && (app.tab == LiteTab.Courses || (usst && app.tab in DockPage.Study)) &&
                             LiteTab.Courses in tabs[pagerState.settledPage] && pagerState.currentPageOffsetFraction == 0f
                     }
                 }
@@ -1150,7 +1263,7 @@ private fun CampusContent(
                         label = "route_transition",
                     ) { route ->
                         val coverTransition = CourseCoverTransition(
-                            sharedScope, this, clip, visibleCourses, app.tab, pagerOnCourses,
+                            sharedScope, this, clip, visibleCourses, if (usst && app.tab in DockPage.Study) LiteTab.Courses else app.tab, pagerOnCourses,
                             browse.grid, (route as? Route.CoursePage)?.originGrid,
                         )
                         CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
@@ -1159,6 +1272,12 @@ private fun CampusContent(
                                     val liveCount = app.rollcalls.count {
                                         Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
                                     }
+                                    val live = if (offline || !usst) emptyList() else app.rollcalls.filter {
+                                        Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
+                                    }
+                                    val inCard = app.inlineRollcallId.takeIf { app.tab == LiteTab.Today && !pagerState.isScrollInProgress }
+                                    val floating = live.filterNot { it.id == inCard }
+                                    val showCall = usst && !offline && (floating.isNotEmpty() || app.rollcallError != null)
                                     HomeSurface { capture ->
                                         val scrolled by remember(browse) {
                                             derivedStateOf {
@@ -1174,13 +1293,16 @@ private fun CampusContent(
                                         HorizontalPager(
                                             state = pagerState,
                                             beyondViewportPageCount = 1,
-                                            userScrollEnabled = !campus.editing && activeScan == null,
+                                            // 跨过半屏时 currentPage 已变，不能在同一次拖动中撤掉手势。
+                                            userScrollEnabled = !campus.editing && activeScan == null &&
+                                                tabs[pagerState.settledPage] != DockPage.Today,
                                             key = { tabs[it].name },
                                             modifier = capture.fillMaxSize().then(
                                                 if (unified) Modifier.clearAndSetSemantics {} else Modifier,
                                             ),
                                         ) { page ->
-                                            val tab = tabs[page].target(app.lastStudy)
+                                            val tab = if (pageTarget != null && pageTarget in tabs[page])
+                                                pageTarget else tabs[page].destination()
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
@@ -1195,18 +1317,11 @@ private fun CampusContent(
                                                     },
                                             ) {
                                                 when {
-                                                    tab.academic -> {
-                                                        Box(
-                                                            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                                                                .padding(top = LiteSize.bar, bottom = LiteSize.dock + 20.dp),
-                                                        ) {
-                                                            when (tab) {
-                                                                LiteTab.Today -> campus.today()
-                                                                LiteTab.Schedule -> campus.week()
-                                                                else -> campus.tools { resumeAfterLogin(LiteTab.Tools) }
-                                                            }
-                                                        }
-                                                    }
+                                                    usst -> SchoolPage(
+                                                        tab, app, campus, browse, offline, showCall, messages.unread.size,
+                                                        if (tab in DockPage.Study) Modifier.trackCoverBar(clip.homeBar) else Modifier,
+                                                        onSignIn = ::resumeAfterLogin,
+                                                    )
                                                     offline -> OfflineClassroom(tab, app.restoreFailed) { resumeAfterLogin(tab) }
                                                     tab == LiteTab.Rollcall -> RollcallScreen(app, browse.attendance)
                                                     tab == LiteTab.Tasks -> TasksScreen(app, browse)
@@ -1217,87 +1332,19 @@ private fun CampusContent(
                                         val shownPage = if (pagerState.isScrollInProgress && pagerState.targetPage == selectedPage) {
                                             tabs[selectedPage]
                                         } else tabs[pagerState.currentPage]
-                                        val shownTab = shownPage.target(app.lastStudy)
-                                        if (!unified) GlassTopBar(
+                                        val shownTab = shownPage.destination()
+                                        if (!unified && !usst) GlassTopBar(
                                             modifier = Modifier.trackCoverBar(clip.homeBar),
                                             title = shownTab.label,
-                                            headingContent = if (shownPage == DockPage.Study) {
-                                                { StudySwitcher(app.lastStudy) { app.tab = it } }
-                                            } else null,
                                             animateHeading = true,
                                             scrolled = scrolled,
-                                            status = when {
-                                                offline -> null
-                                                shownTab.academic -> if (campus.syncing || campus.error != null) p.amberFill else p.ok
-                                                app.rollcallError != null || app.loadingCore || app.loadingRollcalls -> p.amberFill
-                                                else -> p.ok
-                                            },
-                                            subtitle = when {
-                                                shownTab == LiteTab.Today -> if (compactHeader) campus.date.substringBefore(' ')
-                                                    else "${campus.date} · ${campus.summary.substringBefore(" · ")}"
-                                                shownTab == LiteTab.Schedule -> when {
-                                                    campus.syncing -> "正在同步教务数据"
-                                                    campus.demo -> "本机演示"
-                                                    campus.error != null -> "同步未完成"
-                                                    campus.cached -> "周课表 · 已缓存"
-                                                    else -> "教务数据待同步"
-                                                }
-                                                shownTab == LiteTab.Tools -> when {
-                                                    campus.syncing -> "正在同步教务数据"
-                                                    campus.error != null -> "教务同步未完成"
-                                                    offline && !campus.demo -> "离线 · 校园工具"
-                                                    campus.demo -> "校园工具 · 本机演示"
-                                                    else -> "宿舍与教务工具"
-                                                }
-                                                offline -> "离线模式"
-                                                else -> "${app.user?.name.orEmpty()} · 直连学校"
-                                            },
+                                            status = if (app.rollcallError != null || app.loadingCore || app.loadingRollcalls) p.amberFill else p.ok,
+                                            subtitle = "${app.user?.name.orEmpty()} · 直连学校",
                                             actions = {
-                                                if (shownTab == LiteTab.Today && campus.cached) {
-                                                    GlassIconButton(
-                                                        icon = LiteIcon.Bell,
-                                                        label = if (campus.remindersEnabled) "上课提醒已开启" else "上课提醒未开启",
-                                                        tint = if (campus.remindersEnabled) p.accent else p.ink,
-                                                        onClick = campus.reminders,
-                                                    )
-                                                }
-                                                // The campus dock already has a scan button on every page.
-                                                if (!offline && !usst && !shownTab.academic) {
-                                                    GlassIconButton(icon = LiteIcon.Scan, onClick = { app.openScan(ScanTarget.Smart) })
-                                                }
-                                                if (!offline && !campus.editing) {
-                                                    GlassIconButton(
-                                                        icon = LiteIcon.Refresh,
-                                                        label = if (shownTab == LiteTab.Tools) "刷新教务数据" else "刷新",
-                                                        spinning = if (shownTab.academic) campus.syncing else app.loadingCore || app.loadingRollcalls,
-                                                        onClick = {
-                                                            if (shownTab.academic) campus.refresh()
-                                                            if (!shownTab.academic || shownTab == LiteTab.Today) {
-                                                                app.refreshAll(userInitiated = true)
-                                                            }
-                                                        },
-                                                    )
-                                                }
-                                                if (usst && (!campus.editing || liveCount > 0)) {
-                                                    RollcallShortcut(if (offline) 0 else liveCount, compactHeader) {
-                                                        if (offline) resumeAfterLogin(LiteTab.Rollcall) else app.openRollcall()
-                                                    }
-                                                }
-                                                if (!campus.editing) Box(contentAlignment = Alignment.TopEnd) {
-                                                    GlassIconButton(
-                                                        icon = LiteIcon.Settings,
-                                                        onClick = { showSettings = true },
-                                                    )
-                                                    if (app.availableUpdate != null || messages.unread.isNotEmpty()) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .offset(x = (-6).dp, y = 6.dp)
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(p.accent),
-                                                        )
-                                                    }
-                                                }
+                                                GlassIconButton(icon = LiteIcon.Scan, onClick = { app.openScan(ScanTarget.Smart) })
+                                                GlassIconButton(LiteIcon.Refresh, { app.refreshAll(userInitiated = true) },
+                                                    label = "刷新", spinning = app.loadingCore || app.loadingRollcalls)
+                                                GlassIconButton(LiteIcon.Settings, { app.push(Route.Profile.Main) })
                                             },
                                         )
 
@@ -1305,38 +1352,64 @@ private fun CampusContent(
                                             if (!unified || app.currentRoute !== activeScan) return
                                             if (page != null) {
                                                 pagerState.requestScrollToPage(tabs.indexOf(page))
-                                                app.tab = page.target(app.lastStudy)
+                                                app.tab = page.destination()
                                             }
                                             app.pop()
                                         }
-                                        val pagerProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                                        val dock: @Composable BoxScope.((DockPage?) -> Unit) -> Unit = { leave ->
-                                            LiquidGlassDock(
-                                                selected = if (unified) DockItem.Scan else shownPage,
-                                                tabs = DockPage.dock(usst),
-                                                liveRollcallCount = liveCount,
-                                                todoCount = if (offline) 0 else app.todos.size,
-                                                externalProgress = if (unified) 2f else DockPage.progress(pagerProgress, usst),
-                                                onSelect = { item ->
-                                                    when (item) {
-                                                        DockItem.Scan -> if (!pagerState.isScrollInProgress &&
-                                                            pagerState.currentPage == selectedPage && foreground &&
-                                                            !campus.hasOverlay && !updateVisible && app.currentRoute == Route.Home
-                                                        ) app.openScan(ScanTarget.Unified)
-                                                        is DockPage -> if (unified) leave(item)
-                                                            else app.tab = item.target(app.lastStudy)
-                                                    }
-                                                },
-                                                modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
+                                        if (activeScan == null && !campus.editing && !keyboard) {
+                                            Column(Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock)
+                                                .then(if (!usst) Modifier else Modifier.fillMaxWidth().drawBehind {
+                                                    val fade = if (shownPage == DockPage.Study) 34.dp.toPx() else 0f
+                                                    if (fade > 0f) drawRect(
+                                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                            listOf(p.canvas.copy(alpha = 0f), p.canvas), -fade, 0f),
+                                                        topLeft = androidx.compose.ui.geometry.Offset(0f, -fade),
+                                                        size = androidx.compose.ui.geometry.Size(size.width, fade),
+                                                    )
+                                                    drawRect(p.canvas)
+                                                }),
+                                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                                AnimatedVisibility(visible = showCall,
+                                                    enter = slideInVertically { it / 2 } + fadeIn(),
+                                                    exit = slideOutVertically { it / 2 } + fadeOut()) {
+                                                    RollcallStrip(app, floating, inCard != null)
+                                                }
+                                                LiquidGlassDock(
+                                                    selected = shownPage, tabs = DockPage.dock(usst),
+                                                    liveRollcallCount = liveCount, todoCount = if (offline) 0 else app.todos.size,
+                                                    externalProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                                                    onSelect = { item ->
+                                                        when (item) {
+                                                            DockItem.Scan -> if (!pagerState.isScrollInProgress &&
+                                                                pagerState.currentPage == selectedPage && foreground &&
+                                                                !campus.hasOverlay && !updateVisible && app.currentRoute == Route.Home
+                                                            ) app.openScan(ScanTarget.Unified)
+                                                            is DockPage -> {
+                                                                if (item == DockPage.Today && app.tab in item) {
+                                                                    campus.resetDate()
+                                                                    app.tab = LiteTab.Today
+                                                                } else app.tab = item.destination()
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                        ScanReveal(unified) {
+                                            UnifiedScanPage(
+                                                app = app, foreground = unified && foreground && !updateVisible && !campus.hasOverlay &&
+                                                    !pagerState.isScrollInProgress && app.currentRoute === activeScan,
+                                                onLeave = ::leaveScanner,
                                             )
                                         }
-                                        if (unified) {
-                                            UnifiedScanPage(
-                                                app = app, foreground = foreground && !updateVisible && !campus.hasOverlay &&
-                                                    !pagerState.isScrollInProgress && app.currentRoute === activeScan,
-                                                onLeave = ::leaveScanner, dock = dock,
-                                            )
-                                        } else if (!campus.editing) dock(::leaveScanner)
+                                    }
+                                }
+
+                                is Route.Profile -> homeState.SaveableStateProvider(route.name) {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        ProfileScreen(route, app, campus, usst, offline,
+                                            signIn = { app.closeProfile(); reauth = true },
+                                            updateSource = { showUpdateSourceDialog = true })
                                     }
                                 }
 
@@ -1344,10 +1417,10 @@ private fun CampusContent(
                                     LaunchedEffect(rollcallRequest) { browse.attendance.scrollToItem(0) }
                                     HomeSurface { capture ->
                                         Box(capture.fillMaxSize()) { RollcallScreen(app, browse.attendance, hasDock = false) }
-                                        GlassTopBar(
+                                        DetailTopBar(
+                                            parent = app.parentLabel(),
                                             title = "课堂签到",
                                             onBack = { app.pop() },
-                                            scrolled = browse.attendance.canScrollBackward,
                                         ) {
                                             GlassIconButton(LiteIcon.Scan, { app.openScan(ScanTarget.Smart) })
                                             GlassIconButton(LiteIcon.Refresh, { app.loadRollcalls() }, spinning = app.loadingRollcalls)
@@ -1441,17 +1514,18 @@ private fun CampusContent(
 
         AnimatedVisibility(
             visible = app.notice != null,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 64.dp, start = 20.dp, end = 20.dp),
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .padding(bottom = if (app.currentRoute == Route.Home) 152.dp else 28.dp, start = 20.dp, end = 20.dp),
         ) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = Color(0xE0111827),
-                shadowElevation = 6.dp,
+                modifier = Modifier.dropShadow(RoundedCornerShape(999.dp), Shadow(30.dp, Color(0x40000000), offset = DpOffset(0.dp, 10.dp))),
             ) {
                 Text(
                     text = app.notice.orEmpty(),
@@ -1465,7 +1539,8 @@ private fun CampusContent(
     }
 
     if (showAttendance) app.watch?.let { watch ->
-        ModalBottomSheet(
+        CampusModalBottomSheet(
+            skipPartiallyExpanded = false,
             onDismissRequest = { showAttendance = false },
             containerColor = p.raised,
             scrimColor = p.scrim,
@@ -1474,198 +1549,6 @@ private fun CampusContent(
                 Text("签到提醒", style = MaterialTheme.typography.titleLarge, color = p.ink)
                 Spacer(Modifier.height(12.dp))
                 AttendanceSettings(watch)
-            }
-        }
-    }
-
-    if (showSettings) {
-        ModalBottomSheet(
-            onDismissRequest = { showSettings = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = p.raised,
-            scrimColor = p.scrim,
-            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text("设置与账号", style = MaterialTheme.typography.titleLarge, color = p.ink)
-                Surface(shape = RoundedCornerShape(16.dp), color = p.cardAlt) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CampusMark(44.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                when {
-                                    campus.demo -> "演示数据"
-                                    offline -> "离线模式"
-                                    else -> SchoolSession.salutation(app.user, app.store.userId, campus.studentName)
-                                },
-                                color = p.ink, style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                if (usst) "上海理工大学 · ${campus.summary}" else app.store.baseUrl,
-                                color = p.ink3, style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-                if (offline && !campus.demo) {
-                    Button(onClick = { showSettings = false; reauth = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("学校统一登录")
-                    }
-                }
-                NoticeSettingsRow(messages) {
-                    showSettings = false
-                    app.messageTarget = 0L
-                }
-                if (usst) campus.settings { showSettings = false }
-                else top.nyqking.kb.ui.AuthorCard()
-                app.watch?.let {
-                    Text("签到提醒", style = MaterialTheme.typography.titleSmall, color = p.ink)
-                    AttendanceSettings(it)
-                }
-                if (!offline) AccountDiagnostics(app)
-
-                Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("auto" to "系统", "light" to "浅色", "dark" to "深色", "oled" to "纯黑").forEach { (mode, label) ->
-                        val selected = app.themeMode == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) p.primary else p.cardAlt)
-                                .springClickable { app.updateTheme(mode) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) p.onPrimary else p.ink2,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = p.cardAlt,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = p.ink,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = app.lastUpdateStatus ?: "点击检查最新版",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (app.availableUpdate != null) p.accent else p.ink3,
-                                )
-                            }
-                            if (app.availableUpdate != null) {
-                                GlassBadge("有新版", p.accent, p.accentSoft)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(p.primary)
-                                    .springClickable(enabled = !app.checkingUpdate) {
-                                        if (app.availableUpdate != null) {
-                                            showSettings = false
-                                            app.showUpdateSheet = true
-                                        } else {
-                                            app.checkUpdate(silent = false)
-                                        }
-                                    }
-                                    .padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (app.checkingUpdate) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(13.dp),
-                                            strokeWidth = 1.7.dp,
-                                            color = p.onPrimary,
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Text(
-                                        text = when {
-                                            app.checkingUpdate -> "检查中…"
-                                            app.availableUpdate != null -> "升级 v${app.availableUpdate!!.versionName}"
-                                            else -> "检查最新版"
-                                        },
-                                        color = p.onPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = p.card,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .springClickable { showUpdateSourceDialog = true },
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "更新源设置",
-                                        color = p.ink2,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        showSettings = false
-                        if (usst) campus.confirmLogout() else app.logout()
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Text(if (campus.demo) "退出演示" else "退出学校账号", color = p.amber, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.height(6.dp))
             }
         }
     }
@@ -1687,7 +1570,7 @@ private fun CampusContent(
         app.messages, messages, foreground,
         allowed = lifecycleState == Lifecycle.State.RESUMED && showHome && !app.booting && !reauth &&
             app.currentRoute == Route.Home && app.tab != LiteTab.Rollcall && !campus.noticesHeld &&
-            !campus.hasOverlay && !showSettings && !showUpdateSourceDialog && !showAttendance &&
+            !campus.hasOverlay && !showUpdateSourceDialog && !showAttendance &&
             !updateVisible && requestedPage == null && app.pendingScheduleShare == null && app.messageTarget == null,
     ) { app.messageTarget = it }
 

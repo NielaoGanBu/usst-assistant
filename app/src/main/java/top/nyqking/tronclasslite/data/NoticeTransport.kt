@@ -4,10 +4,13 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -24,15 +27,18 @@ internal interface NoticeTransport {
     fun changes(): Flow<Long>
 }
 
-/** 独立的匿名连接，无学校登录上下文、Cookie、用户参数或跨站重定向。 */
-internal class NoticeHttp(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .cookieJar(CookieJar.NO_COOKIES)
-        .followRedirects(false).followSslRedirects(false)
-        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(22, TimeUnit.SECONDS).retryOnConnectionFailure(false)
-        .build(),
-) : NoticeTransport {
+private fun noticeClient() = OkHttpClient.Builder()
+    .cookieJar(CookieJar.NO_COOKIES)
+    .followRedirects(false).followSslRedirects(false)
+    .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+    .callTimeout(22, TimeUnit.SECONDS).retryOnConnectionFailure(false)
+    .build()
+
+/** 读取离线收件箱不需要 TLS。仅在发起首个匿名请求时于 IO 线程创建，共用连接池。 */
+internal class NoticeHttp(clientFactory: () -> OkHttpClient = ::noticeClient) : NoticeTransport {
+    constructor(client: OkHttpClient) : this({ client })
+
+    private val client by lazy(clientFactory)
     private val stream by lazy {
         client.newBuilder().readTimeout(40, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
     }
@@ -79,11 +85,11 @@ internal class NoticeHttp(
         })
     }
 
-    override suspend fun feed() = read(request("feed"), NoticeCodec::feed)
+    override suspend fun feed() = withContext(Dispatchers.IO) { read(request("feed"), NoticeCodec::feed) }
 
     override suspend fun test(code: String): AppNotice {
         require(NoticeCodec.codePattern.matches(code))
-        return read(request("test", code), NoticeCodec::trial)
+        return withContext(Dispatchers.IO) { read(request("test", code), NoticeCodec::trial) }
     }
 
     /** SSE 只传递版本号。正文必须经过相同的快照校验和去重。离开前台时直接取消连接。 */
@@ -113,5 +119,5 @@ internal class NoticeHttp(
             }
         })
         awaitClose { connection.cancel() }
-    }.conflate()
+    }.flowOn(Dispatchers.IO).conflate()
 }

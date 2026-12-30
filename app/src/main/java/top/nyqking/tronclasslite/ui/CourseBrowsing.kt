@@ -27,6 +27,7 @@ internal class HomeBrowseState(initialGrid: Boolean, private val saveGrid: (Bool
     var grid by mutableStateOf(initialGrid)
         private set
     var hiddenExpanded by mutableStateOf(false)
+    var lastStudyTarget = -1
     var courseQuery by mutableStateOf("")
     var taskQuery by mutableStateOf("")
 

@@ -29,11 +29,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +84,6 @@ internal fun CourseDetailSheet(
 ) {
     val colors = LocalKbColors.current
     val colorOverrides = LocalCourseColorOverrides.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val course = selection.originalCourse
     val week = selection.week
     val displayed = selection.displayCourse
@@ -123,12 +120,10 @@ internal fun CourseDetailSheet(
         }
     }
 
-    ModalBottomSheet(
+    CampusModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         containerColor = colors.surface,
         contentColor = colors.text,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
             BottomSheetDefaults.DragHandle(
                 color = colors.border,
@@ -136,7 +131,7 @@ internal fun CourseDetailSheet(
                 height = 4.dp,
             )
         },
-    ) {
+    ) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -175,7 +170,7 @@ internal fun CourseDetailSheet(
                             .size(32.dp)
                             .clip(CircleShape)
                             .background(colors.surfaceSubtle)
-                            .bouncyClick(pressedScale = 0.86f, onClick = onDismiss),
+                            .bouncyClick(pressedScale = 0.86f, onClick = dismiss),
                         contentAlignment = Alignment.Center,
                     ) {
                         IconClose(color = colors.muted, size = 14.dp)

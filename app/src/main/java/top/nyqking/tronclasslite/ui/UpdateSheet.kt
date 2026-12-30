@@ -92,7 +92,11 @@ fun UpdateModalSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 GlassBadge(
-                    text = if (info.force) "重要更新" else "发现新版本",
+                    text = when {
+                        info.prerelease -> "测试版"
+                        info.force -> "重要更新"
+                        else -> "发现新版本"
+                    },
                     fg = if (info.force) p.amber else p.primary,
                     bg = if (info.force) p.amberSoft else p.primarySoft,
                 )
@@ -108,6 +112,10 @@ fun UpdateModalSheet(
                 color = p.ink,
             )
 
+            if (info.prerelease) {
+                Text("测试版可能不稳定。安装后无法直接降级，可等待更高版本的正式版。",
+                    style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+            }
             if (info.publishedAt.isNotBlank()) {
                 Text(info.publishedAt, style = MaterialTheme.typography.bodySmall, color = p.ink3)
             }
@@ -249,7 +257,7 @@ fun UpdateSourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "请使用 HTTPS。自托管 latest.json 需提供 SHA-256，GitHub Releases API 需提供 APK 的 digest。",
+                    text = "使用 HTTPS 清单（含 SHA-256）或 GitHub 发布 API（含 APK 摘要）。自定义源只检查此地址，测试版需提供兼容的 preview.json。",
                     style = MaterialTheme.typography.bodySmall,
                     color = p.ink2,
                 )

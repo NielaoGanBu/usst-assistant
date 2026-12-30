@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 enum class LiteIcon {
     Radar,
     Task,
-    Bell,
+    Bell, Info, Water, Bolt,
     Book,
     Calendar, Today, Tools,
     Scan,
@@ -274,22 +274,34 @@ private fun DrawScope.drawLiteIcon(
             drawPath(p, tint, style = stroke)
         }
 
+        LiteIcon.Info -> {
+            drawCircle(tint, 7.5f * u, Offset(10f * u, 10f * u), style = stroke)
+            drawCircle(tint, 1f * u, Offset(10f * u, 6.5f * u))
+            drawLine(tint, Offset(10f * u, 9.5f * u), Offset(10f * u, 14f * u), stroke.width, StrokeCap.Round)
+        }
+        LiteIcon.Water -> drawPath(Path().apply {
+            moveTo(10f * u, 2f * u)
+            cubicTo(8f * u, 5f * u, 4f * u, 8.5f * u, 4f * u, 12f * u)
+            cubicTo(4f * u, 20f * u, 16f * u, 20f * u, 16f * u, 12f * u)
+            cubicTo(16f * u, 8.5f * u, 12f * u, 5f * u, 10f * u, 2f * u)
+            close()
+        }, tint, style = stroke)
+        LiteIcon.Bolt -> drawPath(Path().apply {
+            moveTo(11.5f * u, 2f * u)
+            lineTo(4f * u, 11f * u)
+            lineTo(9f * u, 11f * u)
+            lineTo(8.5f * u, 18f * u)
+            lineTo(16f * u, 9f * u)
+            lineTo(11f * u, 9f * u)
+            close()
+        }, tint, style = stroke)
         LiteIcon.Refresh -> {
-            drawArc(
-                color = tint,
-                startAngle = -55f,
-                sweepAngle = 285f,
-                useCenter = false,
-                topLeft = Offset(3.8f * u, 3.8f * u),
-                size = Size(12.4f * u, 12.4f * u),
-                style = stroke,
-            )
-            val p = Path().apply {
-                moveTo(13.5f * u, 2.8f * u)
-                lineTo(15.8f * u, 5.4f * u)
-                lineTo(12.6f * u, 6.2f * u)
-            }
-            drawPath(p, tint, style = stroke)
+            drawArc(tint, 0f, 315f, false, Offset(3f * u, 3f * u), Size(14f * u, 14f * u), style = stroke)
+            drawPath(Path().apply {
+                moveTo(11f * u, 5f * u)
+                lineTo(15f * u, 5f * u)
+                lineTo(15f * u, 1.5f * u)
+            }, tint, style = stroke)
         }
 
         LiteIcon.Settings -> {

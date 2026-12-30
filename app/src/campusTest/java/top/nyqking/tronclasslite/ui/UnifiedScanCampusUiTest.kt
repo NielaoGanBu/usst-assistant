@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -87,7 +86,111 @@ class UnifiedScanCampusUiTest {
         ui.setContent {
             CompositionLocalProvider(LocalQrPreview provides camera) { ClassroomContent(app, foreground = front) }
         }
-        ui.waitForIdle()
+        // 首次读取课表走 IO，Compose 空闲时仍可能停在启动页。
+        ui.waitUntil(8_000) { ui.onAllNodesWithContentDescription("扫码").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun connectedCampus() {
+        app.tab = LiteTab.Tools
+        ui.setContent {
+            CompositionLocalProvider(LocalQrPreview provides camera) {
+                ClassroomContent(app, foreground = front, walletProvider = { water })
+            }
+        }
+        ui.waitUntil(8_000) { ui.onAllNodesWithText("6.25 元").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("扫码洗浴").performScrollTo().assertIsDisplayed()
+        assertEquals(1, water.balances)
+    }
+
+    @Test fun bathCameraBackCloseAndSwipeCancelWithoutManualEntryOrLookup() {
+        connectedCampus()
+        fun open() {
+            ui.onNodeWithText("扫码洗浴").assertIsEnabled().performClick()
+            ui.onNodeWithText("手动输入设备编号").assertIsDisplayed()
+        }
+        repeat(3) { action ->
+            open()
+            val pending = ui.runOnIdle { checkNotNull(frames.capture()) }
+            val oldCamera = deliver
+            when (action) {
+                0 -> ui.runOnIdle {
+                    val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog
+                    dialog.onBackPressedDispatcher.onBackPressed()
+                }
+                1 -> ui.onNodeWithContentDescription("关闭扫码").performClick()
+                else -> ui.onNode(isDialog()).performTouchInput { swipeRight() }
+            }
+            ui.runOnIdle { oldCamera(pending, display) }
+            ui.onNodeWithContentDescription("关闭扫码").assertDoesNotExist()
+            ui.onNodeWithText("水控洗浴").assertDoesNotExist()
+            ui.onNodeWithText("设备编号或 MAC").assertDoesNotExist()
+            ui.onNodeWithText("扫码洗浴").assertIsEnabled()
+            tab("校园").assertIsSelected()
+            assertEquals(Route.Home, app.currentRoute)
+            assertEquals(0, water.looks)
+            assertEquals(action + 1, releases)
+        }
+        open()
+        ui.onNodeWithText("手动输入设备编号").performClick()
+        ui.onNodeWithText("设备编号或 MAC").assertIsDisplayed()
+        assertEquals(0, water.looks)
+        click("重新扫码")
+        emit(display)
+        ui.onNodeWithText("确认洗浴设备").assertIsDisplayed()
+        click("重新扫码")
+        ui.onNodeWithContentDescription("关闭扫码").performClick()
+        ui.onNodeWithText("确认洗浴设备").assertIsDisplayed()
+        ui.onNodeWithText("设备编号或 MAC").assertDoesNotExist()
+        assertEquals(1, water.looks)
+        assertEquals(0, water.starts)
+        assertEquals(0, water.stops)
+    }
+
+    @Test fun campusScannerRetainsLiveWalletThroughRevealAndExitWithoutReconnecting() {
+        connectedCampus()
+        val checks = water.checks
+        fun verifyBalance() {
+            ui.onNodeWithText("6.25 元", useUnmergedTree = true).assertExists()
+            ui.onNodeWithText("钱包未连接", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(1, water.balances)
+            assertEquals(checks, water.checks)
+        }
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithContentDescription("扫码").performClick()
+            repeat(12) { ui.mainClock.advanceTimeBy(48); verifyBalance() }
+            ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed().performClick()
+            repeat(8) { ui.mainClock.advanceTimeBy(48); verifyBalance() }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        tab("校园").assertIsSelected()
+        ui.onNodeWithText("扫码洗浴").assertIsEnabled()
+        ui.onNodeWithContentDescription("扫码").performClick()
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
+        ui.runOnIdle { water.login.value = WalletLogin.SignedOut }
+        ui.onNodeWithText("6.25 元", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithText("钱包未连接", useUnmergedTree = true).assertExists()
+        back()
+        ui.onNodeWithText("钱包未连接").assertIsDisplayed()
+        assertEquals(1, water.balances)
+        assertEquals(0, water.looks)
+        assertEquals(0, water.starts)
+        assertEquals(2, releases)
+    }
+
+    @Test fun scannerDismissDoesNotRefreshAnAlreadySettledBathReceipt() {
+        connectedCampus()
+        val checks = water.checks
+        ui.runOnIdle { water.state.value = BathState(use = BathUse("0000042", BathStage.FINISHED, 127, true)) }
+        ui.onNodeWithText("查看结算").assertExists()
+        assertEquals(2, water.balances)
+        ui.onNodeWithContentDescription("扫码").performClick()
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
+        back()
+        ui.onNodeWithText("查看结算").assertIsEnabled()
+        assertEquals(2, water.balances)
+        assertEquals(checks, water.checks)
     }
 
     private fun scanPage() {
@@ -116,10 +219,7 @@ class UnifiedScanCampusUiTest {
                         ) {
                             if (app.currentRoute is Route.ScanPage) UnifiedScanPage(
                                 app, front, onLeave = { left = it; app.pop() }, actions = actions,
-                            ) { leave ->
-                                LiquidGlassDock(DockItem.Scan, 0, 0, { if (it is DockPage) leave(it) },
-                                    Modifier.align(Alignment.BottomCenter), 2f, DockPage.dock(true))
-                            }
+                            )
                         }
                     }
                 }
@@ -157,45 +257,48 @@ class UnifiedScanCampusUiTest {
 
     @Test fun pagerAndDockDragSkipCameraAndExplicitTapOwnsOneRoute() {
         home()
-        val positions = listOf("今天", "课表", "扫码", "学习", "校园").map {
+        val positions = listOf("今天", "学习", "校园").map {
             tab(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
         }
+        val scan = ui.onNodeWithContentDescription("扫码")
+        assertEquals(Role.Button, scan.fetchSemanticsNode().config[SemanticsProperties.Role])
+        assertTrue(positions.last().x < scan.fetchSemanticsNode().boundsInRoot.left)
         assertEquals(positions, positions.sortedBy { it.x })
-        tab("课表").performClick()
-        ui.onRoot().performTouchInput { swipeLeft() }
-        tab("学习").assertIsSelected()
-        tab("课程").performClick()
-        ui.onRoot().performTouchInput { swipeRight() }
-        tab("课表").assertIsSelected()
-        assertEquals(LiteTab.Schedule, app.tab)
-        ui.onRoot().performTouchInput { swipe(positions[1], positions[2], 280) }
-        ui.waitForIdle()
-        assertEquals(LiteTab.Courses, app.tab)
-        tab("学习").assertIsSelected()
+        tab("课表").assertDoesNotExist()
+        tab("扫码").assertDoesNotExist()
+        tab("周").performClick()
+        tab("今天").assertIsSelected()
+        tab("周").assertIsSelected()
+        ui.onRoot().performTouchInput { swipe(positions.first(), positions.last(), 300) }
+        tab("校园").assertIsSelected()
         assertEquals(0, bindings)
-        tab("扫码").performTouchInput { click() }
-        tab("扫码").assertIsSelected()
+        ui.onRoot().performTouchInput { swipeRight() }
+        tab("学习").assertIsSelected()
+        ui.onRoot().performTouchInput { swipeRight() }
+        tab("周").assertIsSelected()
+        assertEquals(LiteTab.Schedule, app.tab)
+        scan.performTouchInput { click() }
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
+        tab("学习").assertDoesNotExist()
         assertEquals(1, bindings)
-        tab("扫码").performClick()
+        ui.runOnIdle { app.openScan(ScanTarget.Unified) }
         assertEquals(2, app.backStack.size)
         assertEquals(1, bindings)
         capture("camera")
         ui.onRoot().performTouchInput { swipeRight() }
-        tab("课表").assertIsSelected()
+        tab("周").assertIsSelected()
         assertEquals(1, releases)
         tab("今天").performClick()
         tab("今天").assertIsSelected()
         assertEquals(LiteTab.Today, app.tab)
-        tab("扫码").performClick()
-        tab("扫码").assertIsSelected()
+        scan.performClick()
         ui.onRoot().performTouchInput { swipeLeft() }
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed().performClick()
         ui.waitForIdle()
         assertEquals(Route.Home, app.currentRoute)
-        assertEquals(LiteTab.Courses, app.tab)
-        tab("学习").assertIsSelected()
-        tab("课程").assertIsSelected()
+        assertEquals(LiteTab.Today, app.tab)
         tab("校园").performClick()
-        tab("扫码").performClick()
+        scan.performClick()
         back()
         tab("校园").assertIsSelected()
         assertEquals(3, releases)
@@ -205,7 +308,7 @@ class UnifiedScanCampusUiTest {
 
     @Test fun pinchDoesNotNavigateEvenWhenOneFingerContinuesDragging() {
         home()
-        tab("扫码").performClick()
+        ui.onNodeWithContentDescription("扫码").performClick()
         val old = ui.runOnIdle { checkNotNull(frames.capture()) }
         ui.onRoot().performTouchInput {
             down(0, Offset(350f, 550f))
@@ -222,7 +325,7 @@ class UnifiedScanCampusUiTest {
             moveTo(0, Offset(680f, 550f))
             up(0)
         }
-        tab("扫码").assertIsSelected()
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
         ui.runOnIdle {
             assertNotNull(frames.capture())
             assertNotSame(old, frames.capture())
@@ -243,13 +346,13 @@ class UnifiedScanCampusUiTest {
         ui.runOnIdle { assertEquals(1f, zoom.ratio, .01f) }
         assertEquals(1, bindings)
         ui.onRoot().performTouchInput { swipeRight() }
-        tab("课表").assertIsSelected()
+        tab("今天").assertIsSelected()
         assertEquals(1, releases)
     }
 
     @Test fun foregroundAndTouchInvalidateStaleFramesAndEveryExitReleases() {
         home()
-        tab("扫码").performClick()
+        ui.onNodeWithContentDescription("扫码").performClick()
         val stale = ui.runOnIdle { checkNotNull(frames.capture()) }
         ui.onRoot().performTouchInput { down(Offset(400f, 550f)); moveBy(Offset(20f, 0f)) }
         ui.runOnIdle {
@@ -263,7 +366,8 @@ class UnifiedScanCampusUiTest {
         ui.runOnIdle { front = true }
         ui.runOnIdle { deliver(stale, "https://example.org/fake") }
         assertNull(shadowOf(ui.activity).nextStartedActivity)
-        tab("扫码").assertIsSelected()
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
+        ui.onNodeWithContentDescription("关闭扫码").performClick()
         tab("学习").performClick()
         tab("学习").assertIsSelected()
         assertEquals(2, releases)
@@ -272,7 +376,7 @@ class UnifiedScanCampusUiTest {
     @Test fun cameraPermissionHasRetryAndSettingsWithoutBinding() {
         shadowOf(ui.activity.application).denyPermissions(Manifest.permission.CAMERA)
         home()
-        tab("扫码").performClick()
+        ui.onNodeWithContentDescription("扫码").performClick()
         ui.onNodeWithText("前往设置").assertIsDisplayed()
         ui.onNodeWithText("允许使用相机").assertIsDisplayed()
         assertEquals(0, bindings)
@@ -284,7 +388,7 @@ class UnifiedScanCampusUiTest {
     @Test fun cameraFailureCanRetryWithoutRestacking() {
         cameraFailure = true
         home()
-        tab("扫码").performClick()
+        ui.onNodeWithContentDescription("扫码").performClick()
         ui.onNodeWithText("相机不可用").assertIsDisplayed()
         cameraFailure = false
         ui.onNodeWithText("重试").performClick()
@@ -297,7 +401,7 @@ class UnifiedScanCampusUiTest {
 
     @Test fun permissionChangeWhilePausedInvalidatesTheCameraAndRebindsOnResume() {
         home()
-        tab("扫码").performClick()
+        ui.onNodeWithContentDescription("扫码").performClick()
         ui.waitForIdle()
         val scenario = ui.activityRule.scenario
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
@@ -331,7 +435,7 @@ class UnifiedScanCampusUiTest {
         emit(raw)
         ui.onNodeWithText("扫码签到成功").assertIsDisplayed()
         ui.onNodeWithText("工程光学").assertIsDisplayed()
-        tab("扫码").assertIsSelected()
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
         capture("attendance")
         assertEquals(1, answers)
         assertEquals(1, refreshes)
@@ -368,10 +472,15 @@ class UnifiedScanCampusUiTest {
         scanPage()
         val link = "https://example.org/path?q=hello#part"
         emit(link)
+        assertNull(shadowOf(ui.activity).nextStartedActivity)
+        ui.onNodeWithText(link).assertIsDisplayed()
+        click("打开网址")
         val intent = shadowOf(ui.activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(link, intent.dataString)
         assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
+        click("打开网址")
+        ui.onNodeWithText("已打开过此网址").assertIsDisplayed()
         assertNull(shadowOf(ui.activity).nextStartedActivity)
         click("继续扫码")
         emit(link)
@@ -413,7 +522,7 @@ class UnifiedScanCampusUiTest {
         ui.onNodeWithText("实际结算  ¥1.27").assertIsDisplayed()
         capture("settled")
         click("继续扫码")
-        tab("扫码").assertIsSelected()
+        ui.onNodeWithContentDescription("关闭扫码").assertIsDisplayed()
         assertEquals(1, water.starts)
         assertEquals(1, water.stops)
         assertEquals(1, water.manualChecks)
@@ -454,19 +563,21 @@ class UnifiedScanCampusUiTest {
 
     private class FakeWater : WalletAccess, BathWaterAccess, BathControl {
         private val owner = WalletId("test", "demo", "wallet", "merchant")
-        override val profile = "synthetic"
+        override val profile = accountKey(Store.DEFAULT_BASE_URL, 55)
         override val login = MutableStateFlow<WalletLogin>(WalletLogin.Connected(owner, ProjectItem("demo", "示例校区")))
         override val state = MutableStateFlow(BathState())
         var looks = 0
         var starts = 0
         var stops = 0
         var manualChecks = 0
+        var balances = 0
+        var checks = 0
         override fun waterFor(login: WalletLogin.Connected): BathControl = this
         override suspend fun signIn(activity: Activity) = error("no authentication")
         override suspend fun verifyPhone(activity: Activity) = error("no authentication")
         override suspend fun bindProject(projectId: String) = error("no binding")
         override suspend fun disconnect() = error("no authentication")
-        override suspend fun balance(owner: WalletId) = error("no payment")
+        override suspend fun balance(owner: WalletId) = Balance(owner, 625L).also { balances++ }
         override suspend fun create(purchase: Purchase) = error("no payment")
         override suspend fun receipt(order: Order) = error("no payment")
         override fun savedBathId(owner: WalletId): String? = null
@@ -492,6 +603,7 @@ class UnifiedScanCampusUiTest {
             state.value = BathState(use = BathUse(use.deviceId, BathStage.END_UNKNOWN))
         }
         override suspend fun checkOrder(manual: Boolean) {
+            checks++
             if (manual) {
                 manualChecks++
                 state.value = BathState(use = BathUse("0000042", BathStage.FINISHED, 127, true))

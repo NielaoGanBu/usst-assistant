@@ -18,7 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import top.nyqking.wallet.*
 
-typealias BathScanner = @Composable (onCode: (String) -> Unit, close: () -> Unit) -> Unit
+typealias BathScanner = @Composable (onCode: (String) -> Unit, onManual: () -> Unit, close: () -> Unit) -> Unit
 val LocalBathScanner = staticCompositionLocalOf<BathScanner?> { null }
 val LocalBathHandoff = compositionLocalOf<BathScanHandoff?> { null }
 
@@ -70,7 +70,7 @@ internal fun BathDeviceButton(
     var loading by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
 
-    fun live(): Boolean = active && sheet && activity != null && !activity.isFinishing &&
+    fun live(): Boolean = active && sheet && scan == null && activity != null && !activity.isFinishing &&
         !activity.isDestroyed && activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
         (access as? WalletAccess)?.login?.value === login
 
@@ -124,9 +124,11 @@ internal fun BathDeviceButton(
         }
     }
     fun openScanner() {
-        reset()
-        sheet = scanner == null
-        if (scanner != null) scan = Any()
+        // 重扫时保留来源页及已核对的设备，取消不应重新查询，也不能等同于手动输入。
+        if (scanner != null) scan = Any() else {
+            reset()
+            sheet = true
+        }
     }
     val handoff = LocalBathHandoff.current
     HoldCampusNotices(scan != null || sheet || handoff?.pending != null)
@@ -181,6 +183,7 @@ internal fun BathDeviceButton(
         scanner({ raw ->
             if (ticket === scan) {
                 scan = null
+                reset()
                 sheet = true
                 val ref = BathReference.parse(raw)
                 if (ref == null) info = "未识别为住理水控码，请重新扫码或输入设备编号。"
@@ -189,16 +192,20 @@ internal fun BathDeviceButton(
         }, {
             if (ticket === scan) {
                 scan = null
+                reset()
                 sheet = true
             }
+        }, {
+            if (ticket === scan) scan = null
         })
+        return
     }
     if (!sheet) return
-    KbSheet(onDismiss = ::dismiss, secure = true) {
+    KbSheet(onDismiss = ::dismiss, secure = true) { close ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val preview = state.preview
             val device = preview?.device ?: legacy
-            BathDetails(login, water, state, device, busy, enabled, foreground, ::live, ::dismiss)
+            BathDetails(login, water, state, device, busy, enabled, foreground, ::live, close)
             if (use != null || state.work == BathWork.STARTING) return@Column
             if (device != null) {
                 if (device.id != saved) {

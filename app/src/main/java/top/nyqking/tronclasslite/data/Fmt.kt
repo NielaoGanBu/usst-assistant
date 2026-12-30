@@ -28,10 +28,10 @@ object Fmt {
     fun shanghaiToday(): String =
         LocalDate.now(SHANGHAI).format(DateTimeFormatter.ISO_LOCAL_DATE)
 
-    fun shortDateTime(iso: String?): String {
+    fun shortDateTime(iso: String?, now: Long = System.currentTimeMillis()): String {
         val ins = parseInstant(iso) ?: return ""
         val zdt = ins.atZone(SHANGHAI)
-        val today = LocalDate.now(SHANGHAI)
+        val today = Instant.ofEpochMilli(now).atZone(SHANGHAI).toLocalDate()
         return when (zdt.toLocalDate()) {
             today -> "今天 ${zdt.format(TIME_FMT)}"
             today.plusDays(1) -> "明天 ${zdt.format(TIME_FMT)}"
@@ -45,14 +45,23 @@ object Fmt {
         return ins.atZone(SHANGHAI).format(FULL_FMT)
     }
 
-    fun remaining(iso: String?): Remaining? {
+    fun remaining(iso: String?, now: Long = System.currentTimeMillis(), compact: Boolean = false): Remaining? {
         val ins = parseInstant(iso) ?: return null
-        val diffMs = ins.toEpochMilli() - System.currentTimeMillis()
+        val diffMs = ins.toEpochMilli() - now
         val overdue = diffMs < 0
         val absMin = abs(diffMs) / 60_000
         val hours = absMin / 60
         val days = hours / 24
-        val text = when {
+        val text = if (compact) {
+            val interval = when {
+                days >= 2 || days > 0 && (overdue || hours % 24 == 0L) -> "$days 天"
+                days > 0 -> "$days 天 ${hours % 24} 小时"
+                hours > 0 && (overdue || absMin % 60 == 0L) -> "$hours 小时"
+                hours > 0 -> "$hours 小时 ${absMin % 60} 分"
+                else -> "${absMin.coerceAtLeast(1)} 分"
+            }
+            if (overdue) "已逾期 $interval" else "剩 $interval"
+        } else when {
             overdue && days >= 1 -> "已逾期 ${days}天"
             overdue && hours >= 1 -> "已逾期 ${hours}小时"
             overdue -> "已逾期 ${absMin.coerceAtLeast(1)}分钟"

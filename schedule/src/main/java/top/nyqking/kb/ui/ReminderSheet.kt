@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -69,6 +67,8 @@ fun ReminderSettingsSheet(
     onUpdateSettings: (ClassReminders.Settings) -> Unit,
     onShowToast: (String) -> Unit,
     onDismiss: () -> Unit,
+    embedded: Boolean = false,
+    extra: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = LocalKbColors.current
@@ -130,30 +130,17 @@ fun ReminderSettingsSheet(
         if (settings.enabled && hasPerm) ClassReminders.nextSummary(context) else null
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface,
-        contentColor = colors.text,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(
-                color = colors.border,
-                width = 38.dp,
-                height = 4.dp,
-            )
-        },
-    ) {
+    val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
                 .animateContentSize(spring(dampingRatio = 0.72f, stiffness = 360f)),
         ) {
             // 1. 头部
-            StaggeredReveal(index = 0) {
+            if (!embedded) StaggeredReveal(index = 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -198,16 +185,15 @@ fun ReminderSettingsSheet(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            if (!embedded) Spacer(Modifier.height(18.dp))
 
             // 2. 总开关卡片
             StaggeredReveal(index = 1) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.surfaceSubtle)
-                        .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (embedded) colors.surface else colors.surfaceSubtle)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Row(
@@ -218,7 +204,7 @@ fun ReminderSettingsSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "开启上课前提醒",
-                                fontSize = 15.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.text,
                             )
@@ -238,13 +224,7 @@ fun ReminderSettingsSheet(
                         Switch(
                             checked = settings.enabled && hasPerm,
                             onCheckedChange = ::toggleMaster,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = colors.accent,
-                                uncheckedThumbColor = Color.White,
-                                uncheckedTrackColor = colors.border,
-                                uncheckedBorderColor = Color.Transparent,
-                            ),
+                            colors = campusSwitchColors(colors.dark, colors.accent),
                         )
                     }
 
@@ -254,7 +234,7 @@ fun ReminderSettingsSheet(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(colors.surface)
-                                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+
                                 .bouncyClick {
                                     runCatching {
                                         context.startActivity(
@@ -263,7 +243,7 @@ fun ReminderSettingsSheet(
                                         )
                                     }
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(vertical = 12.dp),
                         ) {
                             Text(
                                 text = "系统通知权限未开启 · 点此前往设置",
@@ -286,7 +266,7 @@ fun ReminderSettingsSheet(
                     Spacer(Modifier.height(18.dp))
 
                     StaggeredReveal(index = 2) {
-                        Column {
+                        Column(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(18.dp)).padding(16.dp)) {
                             Text(
                                 text = "提前提醒时间",
                                 fontSize = 13.5.sp,
@@ -318,9 +298,9 @@ fun ReminderSettingsSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(colors.mustSoft)
-                                .border(1.dp, colors.mustBorder, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (embedded) colors.surface else colors.mustSoft)
+
                                 .padding(horizontal = 16.dp, vertical = 13.dp),
                         ) {
                             Row(
@@ -340,7 +320,7 @@ fun ReminderSettingsSheet(
                                         text = "像闹钟一样：锁屏全屏弹出、循环响铃、持续强震（最长 1 分钟），可 5 分钟后再提醒",
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp,
-                                        color = colors.mustInk.copy(alpha = 0.88f),
+                                        color = colors.muted,
                                     )
                                 }
                                 Spacer(Modifier.width(10.dp))
@@ -350,13 +330,7 @@ fun ReminderSettingsSheet(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onUpdateSettings(settings.copy(mustStrongEnabled = on))
                                     },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = colors.must,
-                                        uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = colors.mustBorder,
-                                        uncheckedBorderColor = Color.Transparent,
-                                    ),
+                                    colors = campusSwitchColors(colors.dark, colors.must),
                                 )
                             }
 
@@ -374,7 +348,6 @@ fun ReminderSettingsSheet(
                                             onUpdateSettings(settings.copy(mustRing = on))
                                         },
                                         accent = colors.must,
-                                        track = colors.mustBorder,
                                     )
                                     if (!canFullScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                                         Spacer(Modifier.height(8.dp))
@@ -412,7 +385,7 @@ fun ReminderSettingsSheet(
                                             Text(
                                                 text = "防止睡过头或忘带实验/点名用品",
                                                 fontSize = 12.sp,
-                                                color = colors.mustInk.copy(alpha = 0.78f),
+                                                color = colors.muted,
                                             )
                                         }
                                         Spacer(Modifier.width(10.dp))
@@ -422,13 +395,7 @@ fun ReminderSettingsSheet(
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onUpdateSettings(settings.copy(mustExtraEarly = on))
                                             },
-                                            colors = SwitchDefaults.colors(
-                                                checkedThumbColor = Color.White,
-                                                checkedTrackColor = colors.must,
-                                                uncheckedThumbColor = Color.White,
-                                                uncheckedTrackColor = colors.mustBorder,
-                                                uncheckedBorderColor = Color.Transparent,
-                                            ),
+                                            colors = campusSwitchColors(colors.dark, colors.must),
                                         )
                                     }
                                 }
@@ -450,7 +417,7 @@ fun ReminderSettingsSheet(
                                     .height(42.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(colors.surfaceSubtle)
-                                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+
                                     .bouncyClick {
                                         ClassReminders.sendTestNotification(context, isMust = false)
                                         onShowToast("已发送一条普通提醒预览")
@@ -516,9 +483,8 @@ fun ReminderSettingsSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.surfaceSubtle)
-                            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (embedded) colors.surface else colors.surfaceSubtle)
                             .padding(horizontal = 16.dp, vertical = 13.dp),
                     ) {
                         Text("上课期间", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = colors.text)
@@ -532,7 +498,6 @@ fun ReminderSettingsSheet(
                                 onUpdateSettings(settings.copy(liveEnabled = on))
                             },
                             accent = colors.accent,
-                            track = colors.border,
                         )
                         if (settings.liveEnabled) {
                             Spacer(Modifier.height(8.dp))
@@ -557,7 +522,6 @@ fun ReminderSettingsSheet(
                                 }
                             },
                             accent = colors.accent,
-                            track = colors.border,
                         )
                         if (settings.autoDnd && !hasDnd) {
                             Spacer(Modifier.height(8.dp))
@@ -568,6 +532,23 @@ fun ReminderSettingsSheet(
                     }
                 }
             }
+            extra()
         }
+    }
+    if (embedded) body() else ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        contentColor = colors.text,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(
+                color = colors.border,
+                width = 38.dp,
+                height = 4.dp,
+            )
+        },
+    ) {
+        body()
     }
 }

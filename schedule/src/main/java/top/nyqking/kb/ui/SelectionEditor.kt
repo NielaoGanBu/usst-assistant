@@ -99,7 +99,7 @@ internal fun SelectionEditor(
                     Text("仅保存到本机，不提交选课", fontSize = 12.sp, color = c.muted)
                 }
                 Switch(draft.planned, { draft = draft.copy(planned = it) },
-                    Modifier.semantics { contentDescription = "同时加入预排" })
+                    Modifier.semantics { contentDescription = "同时加入预排" }, colors = campusSwitchColors(c.dark, c.accent))
             }
         }
         ConflictHints(preview)

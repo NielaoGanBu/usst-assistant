@@ -22,10 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,12 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.nyqking.kb.ui.CampusModalBottomSheet
 import top.nyqking.tronclasslite.data.Course
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,16 +52,15 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
     val selected = tones.slot(course.id)
     var sorting by remember { mutableStateOf(false) }
     val custom = course.id in tones.overrides
-    ModalBottomSheet(
+    CampusModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = p.raised,
         scrimColor = p.scrim,
         shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
-    ) {
+    ) { dismiss ->
         if (sorting) {
             SectionOrderEditor(app.sectionOrder, app::updateSectionOrder) { sorting = false }
-            return@ModalBottomSheet
+            return@CampusModalBottomSheet
         }
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -70,7 +68,7 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("课程管理", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = p.ink)
-                TextButton(onClick = onDismiss) { Text("完成") }
+                TextButton(onClick = dismiss) { Text("完成") }
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -100,7 +98,7 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
                     modifier = Modifier.weight(1f),
                     onClick = {
                         app.updateDisplay(app.display.toggleHidden(course.id))
-                        onDismiss()
+                        dismiss()
                     },
                 ) {
                     Text(if (course.id in app.display.hidden) "取消隐藏" else "隐藏课程", color = p.ink2)

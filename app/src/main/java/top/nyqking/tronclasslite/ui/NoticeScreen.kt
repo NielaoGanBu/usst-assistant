@@ -84,22 +84,22 @@ private fun noticeDate(ms: Long) = DateTimeFormatter.ofPattern("M 月 d 日 HH:m
 internal fun NoticeSettingsRow(inbox: NoticeInbox, open: () -> Unit) {
     val p = LocalLiteColors.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.primarySoft)
-            .springClickable(onClick = open).semantics { role = Role.Button }.padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth()
+            .springClickable(onClick = open).semantics { role = Role.Button }.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LiteIconView(LiteIcon.Bell, p.primary)
+        LiteIconView(LiteIcon.Info, p.accent, size = 21.dp)
         Column(Modifier.weight(1f)) {
-            Text("消息中心", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("消息中心", color = p.ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp)
             Text(when {
                 !inbox.subscribed -> "应用通知 · 未订阅"
                 inbox.alerts -> "应用通知 · 系统提醒已开启"
                 else -> "应用通知 · 仅在应用内查看"
-            }, color = p.ink2, fontSize = 12.sp, lineHeight = 18.sp)
+            }, color = p.ink2, fontSize = 13.sp, lineHeight = 18.sp)
         }
         if (inbox.unread.isNotEmpty()) Text("${inbox.unread.size} 未读", color = p.accent,
             fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 16.dp)
+        LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 14.dp)
     }
 }
 
@@ -286,6 +286,7 @@ private fun NoticePreferences(center: NoticeCenter, box: NoticeInbox, resumeCoun
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("系统提醒", Modifier.weight(1f), color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Switch(
+                    colors = top.nyqking.kb.ui.campusSwitchColors(p.dark, p.primary),
                     checked = box.alerts, enabled = !request, modifier = Modifier.semantics { contentDescription = "应用通知系统提醒" },
                     onCheckedChange = { enable ->
                         showSettings = false

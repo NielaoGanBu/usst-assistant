@@ -38,8 +38,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 329
-        versionName = "3.2.2"
+        versionCode = 330
+        versionName = "3.2.3"
         buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 
         ndk {
@@ -47,6 +47,15 @@ android {
             //noinspection ChromeOsAbiSupport
             abiFilters += listOf("arm64-v8a")
         }
+    }
+
+    // Only the protected release variant can become an in-place preview. Its code is
+    // always the reviewed source literal, never a workflow-supplied override.
+    val baseVersion = requireNotNull(defaultConfig.versionName)
+    val previewSuffix = "-preview.${defaultConfig.versionCode}"
+    val releaseName = providers.gradleProperty("liteReleaseName").orNull ?: baseVersion
+    require(releaseName == baseVersion || releaseName == baseVersion + previewSuffix) {
+        "Expected the source version or its exact -preview.<versionCode> name"
     }
 
     signingConfigs {
@@ -82,6 +91,7 @@ android {
             ndk.abiFilters += listOf("x86_64")
         }
         release {
+            if (releaseName != baseVersion) versionNameSuffix = previewSuffix
             buildConfigField("String", "USST_RELAY_DIGEST", "\"$relayDigest\"")
             isMinifyEnabled = true
             isShrinkResources = true

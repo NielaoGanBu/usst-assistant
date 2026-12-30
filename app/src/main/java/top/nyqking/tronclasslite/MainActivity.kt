@@ -1,19 +1,28 @@
 package top.nyqking.tronclasslite
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Trace
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.nyqking.kb.ScheduleNavigation
 import top.nyqking.kb.ShareCodec
+import top.nyqking.tronclasslite.data.NoticeCenter
 import top.nyqking.tronclasslite.data.NoticeDelivery
 import top.nyqking.tronclasslite.data.Store
 import top.nyqking.tronclasslite.ui.LiteTab
+import top.nyqking.tronclasslite.ui.StartupSplash
 import top.nyqking.tronclasslite.ui.TronClassLiteRoot
 
 /** 对外动作绑定语义目标，分页顺序与底栏数量改变时保持兼容。 */
@@ -25,11 +34,25 @@ internal fun campusAction(action: String?): LiteTab? = when (action) {
     else -> null
 }
 
+/** 首次打开偏好文件、创建目录和解码本地收件箱都在后台完成。这里不等待任何网络请求。 */
+internal suspend fun openLocalStore(context: Context): Store = withContext(Dispatchers.IO) {
+    Trace.beginSection("USST.openLocalStore")
+    try {
+        val store = Store(context)
+        store.themeMode // 等首次偏好加载完成，避免首帧在主线程等待 XML。
+        NoticeCenter.get(context)
+        store
+    } finally {
+        Trace.endSection()
+    }
+}
+
 class MainActivity : ComponentActivity() {
     companion object {
         const val OPEN_ROLLCALL = "top.nyqking.tronclasslite.OPEN_ROLLCALL"
     }
 
+    private var rootMounted = false
     private var rollcallRequest by mutableIntStateOf(0)
     private var rollcallSequence = 0
     private var requestedPage by mutableStateOf<LiteTab?>(null)
@@ -77,13 +100,36 @@ class MainActivity : ComponentActivity() {
         route(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // 本机数据加载期间旋转屏幕时，保留已过滤、还未交给 Compose 的目标。不要重放已消费的 Intent。
+        if (!rootMounted) {
+            outState.putString("startup.page", requestedPage?.name)
+            outState.putString("startup.share", sharedSchedule)
+            noticeTarget?.let { outState.putLong("startup.notice", it) }
+            outState.putBoolean("startup.rollcall", rollcallRequest != 0)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) route(intent)
+        var prepared by mutableStateOf<Store?>(null)
+        lifecycleScope.launch { prepared = openLocalStore(applicationContext) }
+        if (savedInstanceState == null) route(intent) else {
+            requestedPage = savedInstanceState.getString("startup.page")?.let { name -> LiteTab.entries.find { it.name == name } }
+            sharedSchedule = savedInstanceState.getString("startup.share")
+            noticeTarget = savedInstanceState.getLong("startup.notice").takeIf { it != 0L }
+            if (savedInstanceState.getBoolean("startup.rollcall")) rollcallRequest = ++rollcallSequence
+        }
         enableEdgeToEdge()
-        val store = Store(applicationContext)
 
         setContent {
+            val store = prepared
+            if (store == null) {
+                StartupSplash(connecting = false, themeReady = false)
+                return@setContent
+            }
+            SideEffect { rootMounted = true }
             TronClassLiteRoot(
                 store = store,
                 rollcallRequest = rollcallRequest,

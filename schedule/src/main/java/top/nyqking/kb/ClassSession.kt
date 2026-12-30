@@ -288,6 +288,9 @@ object ClassSession {
 
 class ClassSessionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        ClassSession.sync(context.applicationContext)
+        val app = context.applicationContext
+        ClassSession.sync(app)
+        // 复用实况 / 勿扰已收到的闹钟。即便组件闹钟丢失、进程刚重建，也能在上下课时补刷。
+        if (WidgetHealth.boundaryDue(app)) WidgetClock.dispatch(app, goAsync(), WidgetClock.Source.CLASS_SESSION)
     }
 }

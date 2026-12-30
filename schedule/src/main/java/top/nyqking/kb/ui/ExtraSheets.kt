@@ -289,6 +289,27 @@ internal fun SheetButton(text: String, primary: Boolean, onClick: () -> Unit) {
     }
 }
 
+// The off track is itself the visible outline. Keep it legible on neutral and tinted cards.
+internal fun offTrackColor(dark: Boolean) = Color(if (dark) 0xFF93A1B8 else 0xFF68748A)
+
+@Composable
+fun campusSwitchColors(dark: Boolean, accent: Color): androidx.compose.material3.SwitchColors {
+    val track = offTrackColor(dark)
+    val thumb = if (dark) Color(0xFF111928) else Color.White
+    return androidx.compose.material3.SwitchDefaults.colors(
+        checkedThumbColor = thumb,
+        checkedTrackColor = accent,
+        uncheckedThumbColor = thumb,
+        uncheckedTrackColor = track,
+        uncheckedBorderColor = Color.Transparent,
+        disabledCheckedTrackColor = track,
+        disabledCheckedThumbColor = thumb,
+        disabledUncheckedThumbColor = thumb,
+        disabledUncheckedTrackColor = track,
+        disabledUncheckedBorderColor = Color.Transparent,
+    )
+}
+
 @Composable
 internal fun SettingSwitchRow(
     title: String,
@@ -296,26 +317,20 @@ internal fun SettingSwitchRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     accent: Color,
-    track: Color,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalKbColors.current
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+            Text(title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, color = colors.text)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted)
+            Text(subtitle, fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted)
         }
         Spacer(Modifier.width(10.dp))
         androidx.compose.material3.Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = androidx.compose.material3.SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = accent,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = track,
-                uncheckedBorderColor = Color.Transparent,
-            ),
+            colors = campusSwitchColors(colors.dark, accent),
         )
     }
 }
@@ -326,8 +341,7 @@ internal fun HintChip(text: String, color: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+            .background(colors.surfaceSubtle)
             .bouncyClick(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {

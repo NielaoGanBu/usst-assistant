@@ -54,7 +54,7 @@ fun AuthorCard() {
         }.getOrElse { "无法复制，请手动记录上方邮箱。" }
     }
 
-    Column(Modifier.fillMaxWidth().background(c.surfaceSubtle, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp)) {
+    Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("作者", color = c.muted, fontSize = 13.sp)

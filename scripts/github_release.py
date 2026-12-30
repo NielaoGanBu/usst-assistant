@@ -1,4 +1,4 @@
-"""Manual main-only GitHub publishing. No signing credentials or website access."""
+"""Manual main-only Android signing checks and explicit GitHub publishing."""
 import argparse
 import zipfile
 import datetime
@@ -12,16 +12,13 @@ import subprocess
 import sys
 import tempfile
 
-from verify_release import require, verify
+from verify_release import PACKAGE, PREVIEW, VERSION, release_version, require, semver, verify
 
 REPO = "NielaoGanBu/usst-assistant"
 API = f"repos/{REPO}"
-VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
-
-
-def semver(value):
-    require(VERSION.fullmatch(value), "expected an unprefixed x.y.z version")
-    return tuple(map(int, value.split(".")))
+# Sign-only builds leave no public tag. Review the latest reservation with the
+# source version, and keep it here when the next public release is prepared.
+SIGN_ONLY_PREVIEW = "3.2.3-preview.330"
 
 
 def gh(*args):
@@ -31,10 +28,25 @@ def gh(*args):
 def source_version(build, expected):
     names = re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', build, re.M)
     codes = re.findall(r"^\s*versionCode\s*=\s*([0-9]+)\s*$", build, re.M)
-    require(names == [expected] and len(codes) == 1, "confirm the exact app/build.gradle.kts version")
+    require(len(codes) == 1, "expected a single app/build.gradle.kts versionCode")
     code = int(codes[0])
-    require(semver(expected) > (2, 0, 2) and 202 < code <= 2_100_000_000, "requires a new version after 2.0.2")
+    base, _ = release_version(expected, code)
+    require(names == [expected.partition("-")[0]], "confirm the exact app/build.gradle.kts version")
+    require(base > (2, 0, 2) and code > 202, "requires a new version after 2.0.2")
     return code
+
+
+def check_mode(mode, phase, name, code):
+    require(mode in ("true", "false"), "explicit boolean sign_only input required")
+    reserved = PREVIEW.fullmatch(SIGN_ONLY_PREVIEW)
+    require(reserved is not None, "invalid sign-only reservation")
+    base, _ = release_version(name, code)
+    if mode == "true":
+        require(phase in ("check", "stage"), "sign-only cannot publish")
+        require(name == SIGN_ONLY_PREVIEW, "review and reserve this exact sign-only preview first")
+    else:
+        require(base >= semver(reserved[1]) and code > int(reserved[2]),
+                "public releases must advance past the reserved sign-only preview")
 
 
 def check_ref(env, checked_out):
@@ -47,7 +59,8 @@ def check_ref(env, checked_out):
     return sha
 
 
-def check_competitors(name, prior_name=None, own_id=None):
+def check_competitors(name, code, prior_name=None, own_id=None):
+    base, _ = release_version(name, code)
     # Ignore only our exact reserved ref and the release id returned by our own POST.
     tags = gh("api", f"{API}/tags?per_page=100", "--paginate", "--jq", ".[].name")
     others = [tag for tag in tags.splitlines() if not (own_id and tag == "v" + name)]
@@ -58,8 +71,14 @@ def check_competitors(name, prior_name=None, own_id=None):
             others.append(tag)
     for tag in others:
         version = tag.removeprefix("v")
-        if VERSION.fullmatch(version):
-            require(semver(name) > semver(version), "version already exists, is reserved or would roll back")
+        # The reserved tag itself is a high-water mark, even if the upload later failed.
+        # Historical independent .beta packages have a separate version sequence.
+        preview = PREVIEW.fullmatch(version)
+        if preview:
+            require(base >= semver(preview[1]) and code > int(preview[2]),
+                    "must advance past every reserved preview version and versionCode")
+        elif VERSION.fullmatch(version):
+            require(base > semver(version), "version already exists, is reserved or would roll back")
             if prior_name:
                 require(semver(version) <= semver(prior_name), "newer reserved version; review prior releases")
 
@@ -67,9 +86,9 @@ def check_competitors(name, prior_name=None, own_id=None):
 def previous_release(name, code, own_id=None):
     prior = gh("api", f"{API}/releases/latest", "--jq", ".tag_name").strip()
     require(prior.startswith("v") and semver(prior[1:]) >= (2, 0, 2), "missing a trusted prior release")
-    check_competitors(name, prior[1:], own_id)
+    check_competitors(name, code, prior[1:], own_id)
     data = json.loads(gh("release", "download", prior, "--repo", REPO, "--pattern", "latest.json", "--output", "-"))
-    require(data["versionName"] == prior[1:] and semver(name) > semver(prior[1:]), "prior version mismatch")
+    require(data["versionName"] == prior[1:] and release_version(name, code)[0] > semver(prior[1:]), "prior version mismatch")
     require(type(data["versionCode"]) is int and 202 <= data["versionCode"] < code, "versionCode must increase")
     return data
 
@@ -91,8 +110,11 @@ def prepare(apk, dest, name, code, notes, previous, tools):
         "sha256": sha256(copied), "force": False, "changelog": notes,
         "publishedAt": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date().isoformat(),
     }
+    _, preview = release_version(name, code)
+    if preview:
+        metadata.update(applicationId=PACKAGE, prerelease=True)
     verify(metadata, dest, tools, previous)
-    manifest = dest / "latest.json"
+    manifest = dest / ("preview.json" if preview else "latest.json")
     manifest.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     sums = dest / "SHA256SUMS"
     sums.write_text("".join(f"{sha256(p)}  {p.name}\n" for p in (copied, manifest)), encoding="ascii")
@@ -107,21 +129,25 @@ def check_tag(tag, sha):
 def check_release(data, release_id, tag, sha, draft, files):
     require(data["id"] == release_id and data["tag_name"] == tag and data["target_commitish"] == sha,
             "unexpected release identity or target")
-    require(data["draft"] is draft and data["prerelease"] is False, "unexpected publication state")
+    preview = PREVIEW.fullmatch(tag.removeprefix("v")) is not None
+    require(data["draft"] is draft and data["prerelease"] is preview, "unexpected publication state")
     actual = {a["name"]: a["digest"] for a in data["assets"] if a["state"] == "uploaded"}
     require(len(data["assets"]) == len(files) and actual == {p.name: "sha256:" + sha256(p) for p in files},
             "release assets incomplete or digest mismatch")
 
 
 def publish(sha, name, code, notes, files):
+    check_mode(os.environ.get("SIGN_ONLY"), "publish", name, code)
+    _, preview = release_version(name, code)
     tag = "v" + name
+    prerelease = "prerelease=true" if preview else "prerelease=false"
     # POST only. Leave reservations and drafts intact on errors for explicit manual review.
     gh("api", "--method", "POST", f"{API}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
     check_tag(tag, sha)
     draft = json.loads(gh("api", "--method", "POST", f"{API}/releases",
                           "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}",
                           "-f", f"name=上理助手 {tag}", "-f", f"body={notes}",
-                          "-F", "draft=true", "-F", "prerelease=false"))
+                          "-F", "draft=true", "-F", prerelease, "-f", "make_latest=false"))
     release_id = draft["id"]
     require(type(release_id) is int and release_id > 0, "invalid draft id")
     check_release(draft, release_id, tag, sha, True, [])
@@ -132,15 +158,21 @@ def publish(sha, name, code, notes, files):
            "--header", "Content-Type: application/octet-stream", "--input", str(path))
 
     # The API offers no atomic compare-and-publish. Minimize the gap and check again afterwards.
-    previous_release(name, code, release_id)
+    prior = previous_release(name, code, release_id)
     check_release(json.loads(gh("api", endpoint)), release_id, tag, sha, True, files)
     check_tag(tag, sha)
     check_ref(os.environ, sha)
-    gh("api", "--method", "PATCH", endpoint, "-F", "draft=false", "-f", "make_latest=true")
+    gh("api", "--method", "PATCH", endpoint, "-F", "draft=false", "-F", prerelease,
+       "-f", "make_latest=false" if preview else "make_latest=true")
     check_release(json.loads(gh("api", endpoint)), release_id, tag, sha, False, files)
     check_tag(tag, sha)
-    check_competitors(name, own_id=release_id)
-    check_release(json.loads(gh("api", f"{API}/releases/latest")), release_id, tag, sha, False, files)
+    check_competitors(name, code, prior["versionName"] if preview else None, own_id=release_id)
+    latest = json.loads(gh("api", f"{API}/releases/latest"))
+    if preview:
+        require(latest["tag_name"] == "v" + prior["versionName"] and latest["prerelease"] is False
+                and latest["draft"] is False, "stable Latest changed while publishing preview")
+    else:
+        check_release(latest, release_id, tag, sha, False, files)
     print(f"Verified https://github.com/{REPO}/releases/tag/{tag}")
 
 
@@ -155,6 +187,7 @@ def main():
     name, notes = env["CONFIRM_VERSION"], env["CHANGELOG"].strip()
     require(0 < len(notes) <= 4000, "release notes must contain 1 to 4000 characters")
     code = source_version(Path("app/build.gradle.kts").read_text(encoding="utf-8"), name)
+    check_mode(env.get("SIGN_ONLY"), args.phase, name, code)
     previous = previous_release(name, code)
     if args.phase == "check":
         print(f"Validated v{name} ({code}) at {sha}")

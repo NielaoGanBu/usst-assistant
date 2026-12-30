@@ -11,15 +11,18 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.Log
 import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -29,7 +32,7 @@ import top.nyqking.kb.ui.clockRange
 import top.nyqking.kb.ui.hasValidRoom
 import top.nyqking.kb.ui.sectionsText
 
-/** 统一刷新全部 10 种桌面小组件，并共用同一套闹钟定时调度（零额外耗电）。 */
+/** 10 种桌面小组件共用边界闹钟、非唤醒进度闹钟和一个兜底 Job。 */
 object WidgetUpdater {
     const val ACTION_TICK = "top.nyqking.kb.WIDGET_TICK"
 
@@ -92,63 +95,137 @@ object WidgetUpdater {
         return ALL_PROVIDERS.any { mgr.getAppWidgetIds(ComponentName(ctx, it)).isNotEmpty() }
     }
 
-    // 十种组件共享边界闹钟和一个兜底 Job，不再分别向系统请求周期更新。
+    @Volatile private var plan: WidgetRefreshPlan? = null
+
+    /** 广播主线程只看内存中的计划，静态组件和熄屏时不为每分钟广播启动任务。 */
+    internal fun needsMinute(ctx: Context): Boolean {
+        val current = plan ?: return false
+        val at = System.currentTimeMillis() / WidgetRefreshPlan.MINUTE * WidgetRefreshPlan.MINUTE
+        return current.due(at, true) != WidgetRefreshPlan.Update.NONE && interactive(ctx)
+    }
+
+    private fun interactive(ctx: Context) = ctx.getSystemService(PowerManager::class.java)?.isInteractive == true
+
+    // 整次刷新已经维护过兜底任务和常驻通知。逾期时由调用方在锁外检查其他提醒。
+    internal enum class TickResult { NO_FULL_UPDATE, UPDATED, RECOVERED }
+
+    // 在同一把锁内重新读时钟并判断，避免闹钟、亮屏、解锁及服务重连同时重绘。
+    @Synchronized
+    internal fun onTick(ctx: Context, reconnect: Boolean = false, clock: Clock = Clock.systemDefaultZone()): TickResult {
+        val current = plan
+        if (current == null && reconnect && !hasAnyWidget(ctx)) return TickResult.NO_FULL_UPDATE
+        val deviceNow = ZonedDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES)
+        val at = deviceNow.toInstant().toEpochMilli()
+        val screenOn = interactive(ctx)
+        when (current?.due(at, screenOn)) {
+            null, WidgetRefreshPlan.Update.ALL -> {
+                val missed = WidgetHealth.missedTick(ctx, clock.millis())
+                render(ctx, deviceNow)
+                return if (missed) TickResult.RECOVERED else TickResult.UPDATED
+            }
+            WidgetRefreshPlan.Update.PROGRESS -> render(ctx, deviceNow, current)
+            WidgetRefreshPlan.Update.NONE -> Unit
+        }
+        val updated = plan ?: return TickResult.UPDATED
+        if (reconnect) {
+            WidgetClock.listen(ctx, true)
+            scheduleBoundary(ctx, updated.boundaryAt)
+        }
+        scheduleProgress(ctx, updated.nextProgress(at, screenOn), force = reconnect)
+        return TickResult.NO_FULL_UPDATE
+    }
+
     @Synchronized
     fun updateAll(ctx: Context) {
+        render(ctx, ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES))
+    }
+
+    private fun render(ctx: Context, deviceNow: ZonedDateTime, progress: WidgetRefreshPlan? = null) {
         val mgr = AppWidgetManager.getInstance(ctx)
-        val nextIds = mgr.getAppWidgetIds(ComponentName(ctx, NextClassWidget::class.java))
-        val squareIds = mgr.getAppWidgetIds(ComponentName(ctx, SquareNextWidget::class.java))
-        val obsidianIds = mgr.getAppWidgetIds(ComponentName(ctx, ObsidianNextWidget::class.java))
-        val agendaIds = mgr.getAppWidgetIds(ComponentName(ctx, TodayAgendaWidget::class.java))
-        val weekIds = mgr.getAppWidgetIds(ComponentName(ctx, WeekGridWidget::class.java))
-        val countdownIds = mgr.getAppWidgetIds(ComponentName(ctx, CountdownWidget::class.java))
-        val ringIds = mgr.getAppWidgetIds(ComponentName(ctx, ProgressRingWidget::class.java))
-        val examIds = mgr.getAppWidgetIds(ComponentName(ctx, ExamCountdownWidget::class.java))
-        val taskIds = mgr.getAppWidgetIds(ComponentName(ctx, TasksWidget::class.java))
-        val twoDayIds = mgr.getAppWidgetIds(ComponentName(ctx, TwoDayWidget::class.java))
+        val full = progress == null
+        val timeline = progress?.timelineChanges(deviceNow.toInstant().toEpochMilli()) == true
+        val ruler = timeline && progress?.todayRuler == true
+        fun ids(provider: Class<*>, changing: Boolean = false) =
+            if (full || changing) mgr.getAppWidgetIds(ComponentName(ctx, provider)) else intArrayOf()
+        val nextIds = ids(NextClassWidget::class.java, ruler)
+        val squareIds = ids(SquareNextWidget::class.java)
+        val obsidianIds = ids(ObsidianNextWidget::class.java, ruler)
+        val agendaIds = ids(TodayAgendaWidget::class.java)
+        val weekIds = ids(WeekGridWidget::class.java, timeline && progress?.weekVisible == true)
+        val countdownIds = ids(CountdownWidget::class.java, progress?.liveProgress == true)
+        val ringIds = ids(ProgressRingWidget::class.java, progress?.liveProgress == true)
+        val examIds = ids(ExamCountdownWidget::class.java)
+        val taskIds = ids(TasksWidget::class.java)
+        val twoDayIds = ids(TwoDayWidget::class.java)
 
         val total = nextIds.size + squareIds.size + obsidianIds.size + agendaIds.size + weekIds.size +
             countdownIds.size + ringIds.size + examIds.size + taskIds.size + twoDayIds.size
-        KeepAlive.reconcileWatchdog(ctx, widgets = total > 0)
+        // 桌面删组件或切换账号时，更新广播可能比删除/登出回调先到。重新核对全部实例并清理计划。
+        if (!full && total == 0) return render(ctx, deviceNow)
+        if (full) KeepAlive.reconcileWatchdog(ctx, widgets = total > 0)
         if (total == 0) {
+            cancelTicks(ctx)
             KeepAliveService.refresh(ctx)
-            return cancelTicks(ctx)
+            return
         }
 
-        val deviceNow = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES)
         val now = deviceNow.schoolTime()
         val schedule = ScheduleStore.load(ctx)
-        val content = Content.of(schedule, deviceNow)
+        if (!full && schedule == null) return render(ctx, deviceNow)
+        val content by lazy { Content.of(schedule, deviceNow) }
 
-        for (id in nextIds) mgr.updateAppWidget(id, nextViews(ctx, content, mgr.getAppWidgetOptions(id)))
-        for (id in squareIds) mgr.updateAppWidget(id, square(ctx, content))
-        for (id in obsidianIds) mgr.updateAppWidget(id, obsidian(ctx, content, mgr.getAppWidgetOptions(id)))
-        for (id in agendaIds) mgr.updateAppWidget(id, agenda(ctx, schedule, deviceNow, mgr.getAppWidgetOptions(id)))
-        for (id in weekIds) mgr.updateAppWidget(id, weekGrid(ctx, schedule, now, mgr.getAppWidgetOptions(id)))
+        // 个别桌面会拒绝超大位图。隔离单个实例的异常，避免它中断其余组件和下一次闹钟。
+        fun publish(ids: IntArray, views: (Int) -> RemoteViews?) {
+            for (id in ids) {
+                try {
+                    val view = views(id) ?: continue
+                    mgr.updateAppWidget(id, view)
+                } catch (e: RuntimeException) {
+                    Log.w("WidgetUpdater", "Widget $id update failed", e)
+                }
+            }
+        }
+
+        var hasRuler = obsidianIds.isNotEmpty()
+        publish(nextIds) { id ->
+            val options = mgr.getAppWidgetOptions(id)
+            val showsDay = hasDayLayout(options)
+            hasRuler = hasRuler || showsDay
+            if (full || showsDay) nextViews(ctx, content, options) else null
+        }
+        publish(squareIds) { square(ctx, content) }
+        publish(obsidianIds) { obsidian(ctx, content, mgr.getAppWidgetOptions(it)) }
+        publish(agendaIds) { agenda(ctx, schedule, deviceNow, mgr.getAppWidgetOptions(it)) }
+        publish(weekIds) { weekGrid(ctx, schedule, now, mgr.getAppWidgetOptions(it)) }
         // 今明双栏的变化点（下课、午夜）都已在 nextChangeAfter 和下面的设备午夜里，不用额外加闹钟
-        for (id in twoDayIds) mgr.updateAppWidget(id, twoDayViews(ctx, schedule, now, deviceNow.zone, mgr.getAppWidgetOptions(id)))
+        publish(twoDayIds) { twoDayViews(ctx, schedule, now, deviceNow.zone, mgr.getAppWidgetOptions(it)) }
 
-        val extraBoundaries = mutableListOf(deviceNow.toLocalDate().plusDays(1).atStartOfDay(deviceNow.zone).schoolTime())
+        val extraBoundaries = mutableListOf<LocalDateTime>()
         if (countdownIds.isNotEmpty()) {
             val cd = WidgetModels.countdown(schedule, now, deviceNow.zone)
-            for (id in countdownIds) mgr.updateAppWidget(id, countdownViews(ctx, cd, mgr.getAppWidgetOptions(id)))
+            publish(countdownIds) { countdownViews(ctx, cd, mgr.getAppWidgetOptions(it)) }
             // 离下一节还很久时只写“明天 08:00”，进入倒数窗口的那一刻要刷新一次换成走字
-            if (cd.kind == WidgetModels.Countdown.Kind.NEXT && cd.targetAt == null) {
+            if (full && cd.kind == WidgetModels.Countdown.Kind.NEXT && cd.targetAt == null) {
                 schedule?.nextAfter(now)?.startAt?.minusHours(WidgetModels.TICK_WINDOW_HOURS)?.let { extraBoundaries += it }
             }
         }
         if (ringIds.isNotEmpty()) {
             val model = WidgetModels.dayProgress(schedule, now, deviceNow.zone)
-            for (id in ringIds) mgr.updateAppWidget(id, ring(ctx, schedule, now, model, mgr.getAppWidgetOptions(id)))
+            publish(ringIds) { ring(ctx, schedule, now, model, mgr.getAppWidgetOptions(it)) }
         }
+        if (progress != null) {
+            plan = progress.copy(renderedAt = deviceNow.toInstant().toEpochMilli())
+            return
+        }
+        extraBoundaries += deviceNow.toLocalDate().plusDays(1).atStartOfDay(deviceNow.zone).schoolTime()
         if (examIds.isNotEmpty()) {
             val card = WidgetModels.examCard(schedule, now, deviceNow.zone)
-            for (id in examIds) mgr.updateAppWidget(id, exam(ctx, card, mgr.getAppWidgetOptions(id)))
+            publish(examIds) { exam(ctx, card, mgr.getAppWidgetOptions(it)) }
             schedule?.upcomingExams(now)?.forEach { e -> listOfNotNull(e.startAt, e.endAt).forEach { extraBoundaries += it } }
         }
         if (taskIds.isNotEmpty()) {
             val items = Agenda.load(ctx)
-            for (id in taskIds) mgr.updateAppWidget(id, tasks(ctx, items, deviceNow.toLocalDateTime(), mgr.getAppWidgetOptions(id)))
+            publish(taskIds) { tasks(ctx, items, deviceNow.toLocalDateTime(), mgr.getAppWidgetOptions(it)) }
             val today = deviceNow.toLocalDate()
             fun schoolTimeOf(local: LocalDateTime) = local.atZone(deviceNow.zone).schoolTime()
             Agenda.eventsOn(items, today).forEach {
@@ -158,11 +235,30 @@ object WidgetUpdater {
             Agenda.openTasks(items, today.plusDays(1).atStartOfDay()).forEach { extraBoundaries += schoolTimeOf(it.dueAt) }
         }
 
-        if (schedule == null) cancelTicks(ctx) else scheduleTicks(ctx, schedule, now, extraBoundaries)
+        if (schedule == null) {
+            cancelTicks(ctx)
+        } else {
+            val next = WidgetRefreshPlan.create(
+                schedule, now, extraBoundaries,
+                todayRuler = hasRuler && content.ruler?.now != null,
+                weekGrid = weekIds.isNotEmpty(),
+                progress = countdownIds.isNotEmpty() || ringIds.isNotEmpty(),
+            )
+            plan = next
+            WidgetClock.listen(ctx, true)
+            scheduleBoundary(ctx, next.boundaryAt)
+            scheduleProgress(ctx, next.nextProgress(next.renderedAt, interactive(ctx)), force = true)
+        }
         KeepAliveService.refresh(ctx)
     }
 
     // ---- 1. 下一节课（全能自适应 4×1 / 4×2 / 4×3） ----
+
+    private fun hasDayLayout(options: Bundle?): Boolean {
+        val height = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT) ?: 0
+        // Android 12 起由桌面选择布局，没有上报尺寸时保留时间线刷新。
+        return height >= DAY_LAYOUT_MIN_HEIGHT || (height <= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    }
 
     private fun nextViews(ctx: Context, c: Content, options: Bundle?): RemoteViews {
         val widthDp = (options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0).takeIf { it > 0 } ?: 340
@@ -783,9 +879,9 @@ object WidgetUpdater {
 
     // ---- 定时刷新（全部小组件共享两条闹钟） ----
 
-    private const val PROGRESS_MINUTES = 5L
     private const val CODE_BOUNDARY = 0
     private const val CODE_PROGRESS = 1
+    private var progressAt: Long? = null
 
     private fun tickIntent(ctx: Context, code: Int) = PendingIntent.getBroadcast(
         ctx, code,
@@ -793,36 +889,49 @@ object WidgetUpdater {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun scheduleTicks(ctx: Context, schedule: Schedule, now: LocalDateTime, extra: List<LocalDateTime> = emptyList()) {
-        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
-        val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+    private fun scheduleBoundary(ctx: Context, at: Long) {
+        // 记录真正需要切换内容的时刻。即使系统拒绝设闹钟，仍可通过亮屏和兜底 Job 恢复。
+        WidgetHealth.expectTick(ctx, at)
+        scheduleAlarm(ctx, CODE_BOUNDARY, at)
+    }
 
-        val base = schedule.nextChangeAfter(now)
-        // 新组件关心的时刻（考试开始/结束、日程开始/结束、作业截止）也算作刷新点
-        val boundary = (extra.filter { it.isAfter(now) } + base).min()
-        val boundaryMs = millis(boundary) + 1_000
-        val bpi = tickIntent(ctx, CODE_BOUNDARY)
-        if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, boundaryMs, bpi)
-        else am.setWindow(AlarmManager.RTC_WAKEUP, boundaryMs, 60_000, bpi)
-        WidgetHealth.expectTick(ctx, boundaryMs)
-
-        val today = schedule.slotsOn(now.toLocalDate())
-        val ppi = tickIntent(ctx, CODE_PROGRESS)
-        val next = now.plusMinutes(PROGRESS_MINUTES - now.minute % PROGRESS_MINUTES)
-        val inSpan = today.isNotEmpty() && !now.isBefore(today.first().startAt) && now.isBefore(today.maxOf { it.endAt })
-        if (inSpan && next.isBefore(boundary)) {
-            if (exact) am.setExact(AlarmManager.RTC, millis(next) + 1_000, ppi)
-            else am.setWindow(AlarmManager.RTC, millis(next) + 1_000, 60_000, ppi)
-        } else {
-            am.cancel(ppi)
+    private fun scheduleProgress(ctx: Context, at: Long?, force: Boolean = false) {
+        if (!force && at == progressAt) return
+        progressAt = null
+        if (at == null) {
+            ctx.getSystemService(AlarmManager::class.java)?.cancel(tickIntent(ctx, CODE_PROGRESS))
+        } else if (scheduleAlarm(ctx, CODE_PROGRESS, at)) {
+            progressAt = at
         }
     }
 
+    private fun scheduleAlarm(ctx: Context, code: Int, at: Long): Boolean {
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return false
+        val pi = tickIntent(ctx, code)
+        val boundary = code == CODE_BOUNDARY
+        return runCatching {
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
+                    if (boundary) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                    else am.setExact(AlarmManager.RTC, at, pi)
+                    return true
+                }
+            } catch (_: SecurityException) {
+                // 权限在检查与设置之间被撤销，和没有精确闹钟权限走同一条降级路径。
+            }
+            if (boundary) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            else am.set(AlarmManager.RTC, at, pi)
+        }.onFailure { Log.w("WidgetUpdater", "Cannot schedule widget alarm $code", it) }.isSuccess
+    }
+
     private fun cancelTicks(ctx: Context) {
+        plan = null
+        progressAt = null
+        WidgetClock.listen(ctx, false)
+        WidgetHealth.expectTick(ctx, 0)
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         am.cancel(tickIntent(ctx, CODE_BOUNDARY))
         am.cancel(tickIntent(ctx, CODE_PROGRESS))
-        WidgetHealth.expectTick(ctx, 0)
     }
 
     private fun millis(t: LocalDateTime) = t.toInstant(SCHOOL_ZONE).toEpochMilli()

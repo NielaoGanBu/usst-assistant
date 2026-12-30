@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -90,13 +89,7 @@ fun SessionOverrideSheet(
             Switch(
                 checked = cancelled,
                 onCheckedChange = { cancelled = it },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = colors.must,
-                    uncheckedThumbColor = Color.White,
-                    uncheckedTrackColor = colors.border,
-                    uncheckedBorderColor = Color.Transparent,
-                ),
+                colors = campusSwitchColors(colors.dark, colors.must),
             )
         }
 
@@ -291,7 +284,7 @@ fun BackupSheet(
         }
     }
 
-    KbSheet(onDismiss) {
+    KbSheet(onDismiss) { dismiss ->
         Text("备份与换机迁移", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.text)
         Spacer(Modifier.height(3.dp))
         Text(
@@ -322,7 +315,7 @@ fun BackupSheet(
                             res.onSuccess {
                                 onRestored()
                                 onShowToast("已成功恢复全部本机数据")
-                                onDismiss()
+                                dismiss()
                             }.onFailure { onShowToast("恢复失败：${it.message}") }
                         }
                     }

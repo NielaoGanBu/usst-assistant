@@ -41,12 +41,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.TodoItem
 
@@ -66,10 +70,10 @@ internal fun PaperSearch(query: String, hint: String, onChange: (String) -> Unit
         cursorBrush = SolidColor(p.primary),
         modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint }
-            .background(p.card, shape)
+            .background(p.cardAlt, shape)
             .then(if (focused) Modifier.border(2.dp, p.primary, shape) else Modifier),
     ) { field ->
-        Row(Modifier.heightIn(min = 44.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             LiteIconView(LiteIcon.Search, p.ink3, size = 18.dp)
             Spacer(Modifier.width(10.dp))
             Box(Modifier.weight(1f)) {
@@ -78,7 +82,7 @@ internal fun PaperSearch(query: String, hint: String, onChange: (String) -> Unit
                 field()
             }
             if (query.isNotEmpty()) {
-                Box(Modifier.size(44.dp).semantics { contentDescription = "清除搜索" }
+                Box(Modifier.size(48.dp).semantics { contentDescription = "清除搜索" }
                     .springClickable { onChange("") }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(24.dp).background(p.cardAlt, CircleShape), contentAlignment = Alignment.Center) {
                         LiteIconView(LiteIcon.Close, p.ink2, size = 12.dp)
@@ -206,7 +210,7 @@ internal fun DeadlineBadge(rem: Fmt.Remaining) {
 @Composable
 private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit) {
     val p = LocalLiteColors.current
-    val rem = remember(todo.endTime, now) { Fmt.remaining(todo.endTime) }
+    val rem = remember(todo.endTime, now) { Fmt.remaining(todo.endTime, now) }
     val urgent = rem != null && (rem.urgent || rem.overdue)
     SpotCard(onClick = onClick, glow = urgent) {
         Column(Modifier.padding(20.dp)) {
@@ -245,7 +249,7 @@ private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit)
                 if (rem != null) {
                     LiteIconView(LiteIcon.Clock, p.ink3, size = 14.dp)
                     Spacer(Modifier.width(4.dp))
-                    Text(Fmt.shortDateTime(todo.endTime), color = p.ink2, style = MaterialTheme.typography.bodySmall)
+                    Text(Fmt.shortDateTime(todo.endTime, now), color = p.ink2, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (rem != null) {
@@ -274,7 +278,7 @@ private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit)
 @Composable
 private fun TodoCard(todo: TodoItem, query: String, now: Long, onClick: () -> Unit) {
     val p = LocalLiteColors.current
-    val rem = remember(todo.endTime, now) { Fmt.remaining(todo.endTime) }
+    val rem = remember(todo.endTime, now) { Fmt.remaining(todo.endTime, now) }
     GlassCard(onClick = onClick) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -295,6 +299,106 @@ private fun TodoCard(todo: TodoItem, query: String, now: Long, onClick: () -> Un
                     Text("截止 ${Fmt.fullDateTime(todo.endTime)}", color = tint, style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+    }
+}
+
+internal fun studyTasks(todos: List<TodoItem>, courses: List<top.nyqking.tronclasslite.data.Course>, query: String): List<TodoItem> {
+    val q = query.trim()
+    val matching = courses.filter { course ->
+        course.name.contains(q, true) || course.fullName.contains(q, true) || course.code.contains(q, true) ||
+            course.instructors.any { it.contains(q, true) }
+    }.mapTo(mutableSetOf()) { it.id }
+    return todos.filter { it.courseId in matching || it.title.contains(q, true) || it.courseCode.contains(q, true) ||
+        it.courseName.contains(q, true) }.sortedWith(compareBy<TodoItem> {
+        Fmt.parseInstant(it.endTime)?.toEpochMilli() ?: Long.MAX_VALUE
+    }.thenBy { it.id })
+}
+
+@Composable
+internal fun StudyRetry(message: String, retry: () -> Unit) {
+    val p = LocalLiteColors.current
+    Text("$message，点按重试", Modifier.fillMaxWidth().springClickable(onClick = retry).padding(16.dp), color = p.amber)
+}
+
+internal fun studyLimit(tasks: List<TodoItem>, now: Long): Int =
+    maxOf(5, tasks.count {
+        val group = deadlineGroup(it.endTime, now)
+        group == DeadlineGroup.Overdue || group == DeadlineGroup.Urgent
+    }).coerceAtMost(tasks.size)
+
+@Composable
+internal fun StudyAssignments(app: AppState, tasks: List<TodoItem>, query: String, now: Long) {
+    val p = LocalLiteColors.current
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val limit = remember(tasks, now) { studyLimit(tasks, now) }
+    val visible = if (expanded || query.isNotBlank()) tasks else tasks.take(limit)
+    val density = LocalDensity.current
+    val stacked = density.fontScale >= 1.3f ||
+        with(density) { LocalWindowInfo.current.containerSize.width.toDp() < 350.dp }
+    val active = app.rollcalls.count { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
+    Column(Modifier.fillMaxWidth()) {
+        Text("待交作业", Modifier.padding(top = 16.dp, bottom = 8.dp), color = p.ink,
+            fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card)) {
+            if (app.todoError != null) StudyRetry("作业同步失败") { app.refreshAll(userInitiated = true) }
+            if (tasks.isEmpty() && app.todoError == null) {
+                if (app.loadingTodos) SkeletonBlock(Modifier.fillMaxWidth().height(68.dp), 18.dp)
+                else Text(if (query.isBlank()) "暂无待交作业" else "没有匹配的作业",
+                    Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+            }
+            visible.forEachIndexed { index, task ->
+                if (index > 0) androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 16.dp), color = p.line)
+                if (expanded && query.isBlank()) {
+                    val group = deadlineGroup(task.endTime, now)
+                    if (index == 0 || deadlineGroup(visible[index - 1].endTime, now) != group) {
+                        Text(group.title, Modifier.fillMaxWidth().background(p.cardAlt).padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = p.ink2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                val remain = Fmt.remaining(task.endTime, now, compact = true)
+                val row = Modifier.fillMaxWidth().springClickable { app.openActivity(task.id, task.courseId, task.courseName) }
+                    .heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp)
+                val title: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier) {
+                        Text(highlighted(task.title, query), color = p.ink, fontSize = if (index == 0) 18.sp else 16.sp,
+                            lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(highlighted(task.courseName, query), color = p.ink2, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                val deadline: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier, horizontalAlignment = if (stacked) Alignment.Start else Alignment.End) {
+                        Text(remain?.text ?: "无截止时间",
+                            color = if (remain != null && (index == 0 || remain.overdue)) p.signal else p.ink,
+                            fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+                        if (remain != null) Text(Fmt.shortDateTime(task.endTime, now), color = p.ink2, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (stacked) Column(row, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    title(Modifier)
+                    deadline(Modifier)
+                } else Row(row, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    title(Modifier.weight(1.35f))
+                    deadline(Modifier.weight(1f))
+                }
+            }
+            if (tasks.size > limit && query.isBlank()) Text(if (expanded) "收起作业" else "查看全部 ${tasks.size} 项作业",
+                Modifier.fillMaxWidth().springClickable { expanded = !expanded }.padding(16.dp), color = p.accent)
+        }
+        Row(Modifier.padding(top = 12.dp, bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card)
+            .springClickable { app.openRollcall() }.heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            LiteIconView(LiteIcon.Radar, p.accent)
+            Text("课堂签到", Modifier.weight(1f), color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(when {
+                app.rollcallError != null -> "同步失败"
+                active > 0 -> "$active 场进行中"
+                app.loadingRollcalls -> "同步中"
+                !app.hasLoadedRollcalls -> "查看签到"
+                else -> "今天 ${app.rollcalls.size} 场"
+            }, color = if (active > 0) p.signal else p.ink2, fontSize = 14.sp)
+            LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 14.dp)
         }
     }
 }

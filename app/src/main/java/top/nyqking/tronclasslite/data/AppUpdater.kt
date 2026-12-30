@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
+import top.nyqking.tronclasslite.BuildConfig
 
 object AppUpdater {
     private const val UA = "TronClassLite-Updater/2.0"
@@ -25,21 +26,19 @@ object AppUpdater {
         manifestUrl: String,
         currentVersionCode: Int,
         currentVersionName: String,
+        receivePreviews: Boolean = false,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        try {
-            get(Store.normalizeUrlKeepPath(manifestUrl), 12_000) { conn ->
+        val job = currentCoroutineContext()
+        UpdateChannel.check(manifestUrl, currentVersionCode, currentVersionName, receivePreviews,
+            BuildConfig.APPLICATION_ID) { address, hash ->
+            job.ensureActive()
+            get(address, 12_000) { conn ->
                 val body = ByteArrayOutputStream()
                 conn.inputStream.use {
-                    UpdatePolicy.readBounded(it, body, conn.contentLengthLong, UpdatePolicy.MAX_MANIFEST)
+                    UpdatePolicy.readBounded(it, body, conn.contentLengthLong, UpdatePolicy.MAX_MANIFEST, hash) { job.ensureActive() }
                 }
-                UpdatePolicy.parse(body.toString("UTF-8"), conn.url, currentVersionCode, currentVersionName)
+                UpdateDocument(body.toString("UTF-8"), conn.url)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ApiException) {
-            UpdateCheckResult.Failed(e.message ?: "更新清单无效")
-        } catch (_: Exception) {
-            UpdateCheckResult.Failed("无法连接更新服务器，请检查更新源或网络")
         }
     }
 

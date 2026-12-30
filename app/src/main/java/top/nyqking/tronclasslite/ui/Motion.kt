@@ -96,6 +96,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -117,8 +119,8 @@ import kotlinx.coroutines.launch
  */
 fun Modifier.springClickable(
     enabled: Boolean = true,
-    scaleTarget: Float = 0.958f,
-    haptic: Boolean = true,
+    scaleTarget: Float = 0.97f,
+    haptic: Boolean = false,
     pressedColor: Color = Color.Transparent,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
@@ -132,7 +134,7 @@ fun Modifier.springClickable(
         animationSpec = if (pressed) {
             spring(dampingRatio = 0.9f, stiffness = 950f)
         } else {
-            spring(dampingRatio = 0.46f, stiffness = 420f)
+            spring(dampingRatio = 0.85f, stiffness = 420f)
         },
         label = "press_scale",
     )
@@ -190,6 +192,7 @@ val LocalLiteElasticScroll = compositionLocalOf<LiteElasticScrollState?> { null 
 fun LiteElasticOverscrollBox(
     modifier: Modifier = Modifier,
     maxPullDp: Dp = 110.dp,
+    pullToRefresh: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -223,7 +226,7 @@ fun LiteElasticOverscrollBox(
         }
     }
 
-    val connection = remember(maxPullPx, maxImpulsePx) {
+    val connection = remember(maxPullPx, maxImpulsePx, pullToRefresh) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val cur = state.overscrollY
@@ -252,6 +255,7 @@ fun LiteElasticOverscrollBox(
                     scheduleImpulseDecay()
                 }
 
+                if (pullToRefresh && available.y > 0f) return Offset.Zero
                 if (source == NestedScrollSource.UserInput && available.y != 0f) {
                     state.isDraggingEdge = true
                     state.scrollImpulse = 0f
@@ -418,7 +422,6 @@ fun InteractiveSwipeBackContainer(
     content: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val edgeZonePx = with(density) { 36.dp.toPx() }
     val dragX = remember { Animatable(0f) }
@@ -450,15 +453,14 @@ fun InteractiveSwipeBackContainer(
                     val next = distance
                     scope.launch { dragX.snapTo(next) }
                 }
-                val pop = released && (distance > widthPx * .28f ||
+                val pop = released && (distance > widthPx * .5f ||
                     (tracker.calculateVelocity().x > 850f && distance > 24f))
                 scope.launch {
                     if (pop) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         dragX.animateTo(widthPx, spring(dampingRatio = .9f, stiffness = 460f))
                         back()
                     } else {
-                        dragX.animateTo(0f, spring(dampingRatio = .72f, stiffness = 420f))
+                        dragX.animateTo(0f, spring(dampingRatio = .85f, stiffness = 420f))
                     }
                 }
             }
@@ -477,6 +479,17 @@ fun InteractiveSwipeBackContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .then(swipe)
+                .drawBehind {
+                    // Only draw the leading shadow band, not a screen-sized blurred bitmap.
+                    val edge = dragX.value
+                    if (edge > 0f) {
+                        val width = 52.dp.toPx()
+                        drawRect(Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color(0x090A1428), Color(0x240A1428)),
+                            startX = edge - width, endX = edge,
+                        ), topLeft = Offset(edge - width, 0f), size = androidx.compose.ui.geometry.Size(width, size.height))
+                    }
+                }
                 .graphicsLayer {
                     translationX = dragX.value
                     val s = 1f - progress * 0.028f
@@ -732,6 +745,41 @@ fun GlassBadge(
         }
         Text(text, color = fg, style = MaterialTheme.typography.labelMedium,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+internal fun AppState.parentLabel(): String = when (val parent = backStack.getOrNull(backStack.lastIndex - 1)) {
+    is Route.CoursePage -> parent.course.name
+    is Route.ActivityPage -> "活动详情"
+    is Route.Profile -> "个人中心"
+    Route.RollcallPage -> "课堂签到"
+    else -> DockPage.pages(top.nyqking.kb.CampusSession.isUsst(site)).firstOrNull { tab in it }?.label ?: tab.label
+}
+
+@Composable
+internal fun DetailTopBar(
+    parent: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val p = LocalLiteColors.current
+    Row(modifier.fillMaxWidth().background(p.canvas).statusBarsPadding().heightIn(min = LiteSize.bar)
+        .padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.heightIn(min = 48.dp)
+                .semantics { contentDescription = "返回"; role = Role.Button }
+                .springClickable(onClick = onBack).padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                LiteIconView(LiteIcon.Back, p.accent, size = 18.dp)
+                Text(parent, Modifier.padding(horizontal = 4.dp), color = p.accent, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
+            }
+        }
+        if (title != null) Text(title, Modifier.weight(1.2f), color = p.ink, fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        actions()
     }
 }
 

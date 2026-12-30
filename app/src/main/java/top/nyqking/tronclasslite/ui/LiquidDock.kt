@@ -7,10 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,15 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +68,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
+import top.nyqking.kb.ui.floatingShadow
+import top.nyqking.kb.ui.glassEdge
 
 enum class LiteTab(val label: String, val icon: LiteIcon) {
     Today("今天", LiteIcon.Today),
@@ -95,35 +96,29 @@ internal enum class DockPage(
     val section: LiteTab, override val label: String = section.label, override val icon: LiteIcon = section.icon,
 ) : DockItem {
     Today(LiteTab.Today),
-    Schedule(LiteTab.Schedule),
+
     Study(LiteTab.Tasks, "学习", LiteIcon.Book),
     Campus(LiteTab.Tools),
     Rollcall(LiteTab.Rollcall),
     Tasks(LiteTab.Tasks),
     Courses(LiteTab.Courses);
 
-    operator fun contains(tab: LiteTab) = tab == section || (this == Study && tab == LiteTab.Courses)
+    operator fun contains(tab: LiteTab) = tab == section || (this == Today && tab == LiteTab.Schedule) || (this == Study && tab == LiteTab.Courses)
 
-    fun target(lastStudy: LiteTab): LiteTab =
-        if (this == Study && lastStudy in Study) lastStudy else section
+    fun target(previous: LiteTab): LiteTab =
+        if (previous in this) previous else section
 
     companion object {
-        private val campus = listOf(Today, Schedule, Study, Campus)
-        private val campusDock = listOf(Today, Schedule, DockItem.Scan, Study, Campus)
+        private val campus = listOf(Today, Study, Campus)
         private val classroom = listOf(Rollcall, Tasks, Courses)
         fun pages(usst: Boolean) = if (usst) campus else classroom
-        fun dock(usst: Boolean) = if (usst) campusDock else classroom
-
-        fun progress(page: Float, usst: Boolean): Float =
-            if (usst) page + (page - 1f).coerceIn(0f, 1f) else page
+        fun dock(usst: Boolean) = pages(usst)
     }
 }
 
-internal fun List<DockItem>.dragDestination(from: Int, position: Float): Int {
-    val slot = position.roundToInt().coerceIn(indices)
-    if (this[slot] != DockItem.Scan || from == slot) return slot
-    return if (from < slot) slot + 1 else slot - 1
-}
+/** 相机始终在滑动轨道之外。 */
+internal fun List<DockItem>.dragDestination(position: Float): Int =
+    position.roundToInt().coerceIn(0, indexOfLast { it is DockPage })
 
 /**
  * 全应用共用的悬浮底栏。
@@ -138,15 +133,16 @@ internal fun LiquidGlassDock(
     onSelect: (DockItem) -> Unit,
     modifier: Modifier = Modifier,
     externalProgress: Float? = null,
-    tabs: List<DockItem>,
+    tabs: List<DockPage>,
 ) {
+    val scanButton = DockPage.Today in tabs
     val p = LocalLiteColors.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val select by rememberUpdatedState(onSelect)
-    val selectedIndex by rememberUpdatedState(tabs.indexOf(selected))
+    val selectedIndex by rememberUpdatedState(tabs.indexOf(selected as? DockPage))
     val count = tabs.size
-    val selectedIdx = tabs.indexOf(selected).coerceAtLeast(0)
+    val selectedIdx = tabs.indexOf(selected as? DockPage).coerceAtLeast(0)
     val shape = RoundedCornerShape(999.dp)
 
     val pillPos = remember { Animatable(selectedIdx.toFloat()) }
@@ -159,7 +155,7 @@ internal fun LiquidGlassDock(
             val clamped = externalProgress.coerceIn(0f, (count - 1).toFloat())
             pillPos.snapTo(clamped)
             val nearest = clamped.roundToInt().coerceIn(0, count - 1)
-            if (nearest != lastHapticIndex && (tabs[nearest] != DockItem.Scan || selected == DockItem.Scan)) {
+            if (nearest != lastHapticIndex) {
                 lastHapticIndex = nearest
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
@@ -170,7 +166,7 @@ internal fun LiquidGlassDock(
         if (!dragging && externalProgress == null) {
             pillPos.animateTo(
                 targetValue = selectedIdx.toFloat(),
-                animationSpec = spring(dampingRatio = 0.50f, stiffness = 340f),
+                animationSpec = spring(dampingRatio = 1f, stiffness = 340f),
             )
             lastHapticIndex = selectedIdx
         }
@@ -189,94 +185,75 @@ internal fun LiquidGlassDock(
     val stretchX = 1f + jellyEnergy * 0.16f
     val squishY = 1f - jellyEnergy * 0.10f
 
-    Box(
+    Row(
         modifier = modifier
-            .widthIn(max = 640.dp)
+            .widthIn(max = 480.dp)
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = if (count > 3) 12.dp else 28.dp, vertical = 10.dp),
+            .padding(horizontal = if (scanButton) 16.dp else 28.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(LiteSize.dock)
-                .shadow(
-                    elevation = if (p.dark) 20.dp else 14.dp,
-                    shape = shape,
-                    ambientColor = if (p.dark) Color.Black.copy(alpha = 0.65f) else Color(0x38101828),
-                    spotColor = if (p.dark) Color.Black.copy(alpha = 0.65f) else Color(0x20101828),
-                ),
+                .floatingShadow(p.dark),
             shape = shape,
             color = Color.Transparent,
             border = BorderStroke(.5.dp, p.glassBorder),
         ) {
             Box {
-                GlassBackdropPane()
+                if (android.os.Build.VERSION.SDK_INT >= 31 && androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated) {
+                    GlassBackdropPane()
+                } else Spacer(Modifier.matchParentSize().background(p.card))
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(p.card.copy(alpha = .97f))
                         .background(Brush.verticalGradient(listOf(p.glassTop, p.glassBottom)))
-                        .drawBehind {
-                            drawLine(p.glassHighlight, Offset(0f, 1f), Offset(size.width, 1f), 1.dp.toPx())
-                        }
-                        .padding(6.dp)
+                        .glassEdge(p.glassHighlight)
+                        .padding(4.dp)
                         .pointerInput(tabs) {
-                            var position = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    position = selectedIndex.toFloat()
-                                    dragging = true
-                                    dragSpeed = 0f
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val slotW = size.width / count.toFloat()
-                                    if (slotW > 1f) {
-                                        dragSpeed = dragAmount
-                                        val target = (position + dragAmount / slotW).coerceIn(-0.14f, (count - 1) + 0.14f)
-                                        position = target
-                                        scope.launch { pillPos.snapTo(target) }
-                                        val nearest = tabs.dragDestination(selectedIndex, target)
-                                        if (nearest != lastHapticIndex) {
-                                            lastHapticIndex = nearest
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            // 一次按下只提交一次。纵向移出、多指和取消均不当作点按或换页。
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                val slot = size.width / count.toFloat()
+                                val start = (down.position.x / slot).toInt().coerceIn(tabs.indices)
+                                var target = selectedIndex
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                        if (change.id != down.id || change.isConsumed) break
+                                        val delta = change.position - down.position
+                                        if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
+                                            if (abs(delta.y) >= abs(delta.x)) break
+                                            dragging = true
+                                        }
+                                        if (dragging) {
+                                            val position = (start + delta.x / slot).coerceIn(-.14f, (count - 1) + .14f)
+                                            dragSpeed = change.position.x - change.previousPosition.x
+                                            scope.launch { pillPos.snapTo(position) }
+                                            val nearest = tabs.dragDestination(position)
+                                            if (nearest != lastHapticIndex) {
+                                                lastHapticIndex = nearest
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            change.consume()
+                                        }
+                                        if (!change.pressed) {
+                                            target = if (dragging) tabs.dragDestination(start + delta.x / slot) else start
+                                            if (!dragging) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (!dragging || target != selectedIndex) select(tabs[target])
+                                            break
                                         }
                                     }
-                                },
-                                onDragEnd = {
-                                    val target = tabs.dragDestination(selectedIndex, position)
-                                    dragging = false
-                                    dragSpeed = 0f
-                                    if (tabs[target] != DockItem.Scan) select(tabs[target])
-                                    scope.launch {
-                                        pillPos.animateTo(
-                                            targetValue = target.toFloat(),
-                                            animationSpec = spring(dampingRatio = 0.48f, stiffness = 340f),
-                                        )
+                                } finally {
+                                    if (dragging) {
+                                        dragging = false
+                                        dragSpeed = 0f
+                                        scope.launch { pillPos.animateTo(target.toFloat(), spring(.8f, 340f)) }
                                     }
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                    dragSpeed = 0f
-                                    scope.launch {
-                                        pillPos.animateTo(
-                                            targetValue = selectedIndex.toFloat(),
-                                            animationSpec = spring(dampingRatio = 0.55f, stiffness = 360f),
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                        .pointerInput(tabs) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown().position
-                                val offset = waitForUpOrCancellation()?.position ?: return@awaitEachGesture
-                                val idx = ((offset.x / size.width) * count).toInt().coerceIn(0, count - 1)
-                                if (tabs[idx] == DockItem.Scan && (dragging ||
-                                    (down - offset).getDistance() > viewConfiguration.touchSlop ||
-                                    (down.x / size.width * count).toInt() != idx)) return@awaitEachGesture
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                select(tabs[idx])
+                                }
                             }
                         },
                 ) {
@@ -294,20 +271,14 @@ internal fun LiquidGlassDock(
                             .graphicsLayer {
                                 scaleX = stretchX
                                 scaleY = squishY
-                                if (count == 5 && selected != DockItem.Scan) alpha = abs(current - 2f).coerceAtMost(1f)
                             }
                             .clip(shape)
-                            .background(Brush.verticalGradient(listOf(p.dockLensTop, p.dockLensBottom)))
-                            .drawBehind {
-                                drawLine(p.glassHighlight, Offset.Zero, Offset(size.width, 0f), 2.dp.toPx())
-                            }
-                            .border(.5.dp, p.dockLensBorder, shape),
+                            .background(p.primary.copy(alpha = if (p.dark) .16f else .10f)),
                     )
 
                     Row(modifier = Modifier.fillMaxSize()) {
                         tabs.forEachIndexed { idx, tab ->
-                            val scan = tab == DockItem.Scan
-                            val proximity = if (scan && selected != tab) 0f else (1f - abs(current - idx)).coerceIn(0f, 1f)
+                            val proximity = (1f - abs(current - idx)).coerceIn(0f, 1f)
                             val tint by animateColorAsState(
                                 targetValue = if (proximity > 0.5f) p.primary else p.ink2,
                                 animationSpec = tween(140),
@@ -329,58 +300,66 @@ internal fun LiquidGlassDock(
                                             "签到，$badgeCount 项进行中" else "${tab.label}，$badgeCount 项作业待交"
                                         onClick { select(tab); true }
                                     }
-                                    .fillMaxHeight()
-                                    .graphicsLayer {
-                                        val s = 0.95f + 0.07f * proximity
-                                        scaleX = s
-                                        scaleY = s
-                                    },
+                                    .fillMaxHeight(),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
-                                    Box(contentAlignment = Alignment.TopEnd) {
-                                        if (scan) Box(
-                                            Modifier.size(34.dp, 26.dp).background(
-                                                Brush.verticalGradient(listOf(p.accent, p.primary)), RoundedCornerShape(10.dp),
-                                            ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            LiteIconView(tab.icon, p.onPrimary, size = 20.dp, strokeWidthDp = 2f)
-                                        } else LiteIconView(
+                                    // Keep badge measure and tab selection scale out of the label baseline.
+                                    val iconSize = if (density.fontScale > 1.5f) 22.dp else 24.dp
+                                    Box(Modifier.size(iconSize).graphicsLayer {
+                                        val scale = .95f + .07f * proximity
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }) {
+                                        LiteIconView(
                                             icon = tab.icon,
                                             tint = tint,
-                                            size = if (count > 3) 20.dp else 22.dp,
+                                            size = iconSize,
                                             strokeWidthDp = if (proximity > 0.5f) 2.0f else 1.7f,
                                         )
                                         if (badgeCount > 0) {
                                             val scale = remember(badgeCount) { Animatable(.8f) }
                                             LaunchedEffect(scale) { scale.animateTo(1f, spring(.46f, 420f)) }
+                                            val signal = tab == DockPage.Rollcall
+                                            val width = when {
+                                                signal -> 11.dp
+                                                badgeCount > 99 -> 31.dp
+                                                badgeCount > 9 -> 24.dp
+                                                else -> 19.dp
+                                            }
                                             Box(
-                                                Modifier.offset(x = 10.dp, y = (-5).dp)
+                                                Modifier.align(Alignment.TopCenter).offset(x = 16.dp, y = (-3).dp)
+                                                    .requiredSize(width, if (signal) width else 19.dp)
+                                                    .clearAndSetSemantics {}
                                                     .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-                                                    .background(p.raised, CircleShape).padding(1.5.dp),
+                                                    .background(p.raised, CircleShape).padding(1.5.dp)
+                                                    .background(if (signal) Color.Transparent else p.signal, CircleShape),
+                                                contentAlignment = Alignment.Center,
                                             ) {
-                                                if (tab == DockPage.Rollcall) SignalDot(8.dp)
-                                                else Text(
-                                                    if (badgeCount > 99) "99+" else badgeCount.toString(),
-                                                    modifier = Modifier.widthIn(min = 16.dp).background(p.primary, CircleShape)
-                                                        .padding(horizontal = 5.dp),
-                                                    color = p.onPrimary, fontWeight = FontWeight.Bold,
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.5.sp),
-                                                    maxLines = 1,
-                                                )
+                                                if (signal) SignalDot(8.dp)
+                                                else CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
+                                                    Text(
+                                                        if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                                        color = p.onSignal, fontWeight = FontWeight.Bold,
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 13.sp),
+                                                        maxLines = 1, softWrap = false,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(if (scan) 0.dp else 2.dp))
+                                    if (density.fontScale <= 1.5f) Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = tab.label,
-                                        color = if (scan) p.primary else tint,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        color = tint,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (scan || proximity > 0.5f) FontWeight.Bold else FontWeight.Medium,
+                                        lineHeight = 14.sp,
+                                        fontWeight = if (proximity > 0.5f) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                     )
                                 }
@@ -389,6 +368,19 @@ internal fun LiquidGlassDock(
                     }
                 }
             }
+        }
+
+        if (scanButton) {
+            Box(
+                Modifier.size(LiteSize.dock).floatingShadow(p.dark)
+                    .clip(CircleShape).background(p.primary).glassEdge(Color.White.copy(alpha = .22f))
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "扫码"
+                    }
+                    .springClickable { select(DockItem.Scan) },
+                contentAlignment = Alignment.Center,
+            ) { LiteIconView(LiteIcon.Scan, p.onPrimary, size = 27.dp, strokeWidthDp = 2f) }
         }
     }
 }

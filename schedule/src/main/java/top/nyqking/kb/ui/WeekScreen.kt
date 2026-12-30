@@ -22,10 +22,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -153,6 +153,8 @@ fun WeekScreen(
     freshGroup: String? = null,
     weekRange: IntRange = 1..schedule.maxWeek,
     addLabel: String = "手动加课",
+    onPickDay: ((java.time.LocalDate) -> Unit)? = null,
+    dueDates: Map<java.time.LocalDate, Int> = emptyMap(),
 ) {
     val colors = LocalKbColors.current
     val density = LocalDensity.current
@@ -165,7 +167,7 @@ fun WeekScreen(
     val currentWeek = schedule.weekOf(today)
     val currentTermWeek = currentWeek?.takeIf { it in 1..schedule.maxWeek }
     val view = remember(schedule, week) { schedule.weekView(week) }
-    var showWeekend by remember(week) { mutableStateOf(false) }
+    var showWeekend by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val compactDays = remember(view) { visibleWeekDays(view) }
     val days = if (showWeekend || draft != null) (1..7).toList() else compactDays
     val firstDate = schedule.dateOf(week, 1)
@@ -255,111 +257,121 @@ fun WeekScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
         ) {
-            Spacer(Modifier.height(8.dp))
+            if (onPickDay == null) {
+                Spacer(Modifier.height(8.dp))
 
-            // 加课和翻周放在固定栏内，避免悬浮按钮遮住周五的晚课和空白选课区域。
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    "第 $week 周",
-                    fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp, maxLines = 1, color = colors.text, style = TabNumStyle,
-                    modifier = Modifier.weight(1f),
-                )
-                CirclePagerButton(
-                    left = true, enabled = week > weekRange.first,
-                    onClick = { onChangeWeek((week - 1).coerceAtLeast(weekRange.first)) },
-                )
-                CirclePagerButton(
-                    left = false, enabled = week < weekRange.last,
-                    onClick = { onChangeWeek((week + 1).coerceAtMost(weekRange.last)) },
-                )
-                if (draft == null) {
-                    Box(
-                        Modifier.size(42.dp).clip(CircleShape).background(colors.accent)
-                            .bouncyClick(pressedScale = 0.94f, role = Role.Button, onClick = onQuickAdd)
-                            .semantics { contentDescription = addLabel },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Canvas(Modifier.size(17.dp)) {
-                            val w = 2.dp.toPx()
-                            drawLine(colors.onAccent, Offset(center.x, 0f), Offset(center.x, size.height), w, StrokeCap.Round)
-                            drawLine(colors.onAccent, Offset(0f, center.y), Offset(size.width, center.y), w, StrokeCap.Round)
+                // 加课和翻周放在固定栏内，避免悬浮按钮遮住周五的晚课和空白选课区域。
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "第 $week 周",
+                        fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp, maxLines = 1, color = colors.text, style = TabNumStyle,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CirclePagerButton(
+                        left = true, enabled = week > weekRange.first,
+                        onClick = { onChangeWeek((week - 1).coerceAtLeast(weekRange.first)) },
+                    )
+                    CirclePagerButton(
+                        left = false, enabled = week < weekRange.last,
+                        onClick = { onChangeWeek((week + 1).coerceAtMost(weekRange.last)) },
+                    )
+                    if (draft == null) {
+                        Box(
+                            Modifier.size(42.dp).clip(CircleShape).background(colors.accent)
+                                .bouncyClick(pressedScale = 0.94f, role = Role.Button, onClick = onQuickAdd)
+                                .semantics { contentDescription = addLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(Modifier.size(17.dp)) {
+                                val w = 2.dp.toPx()
+                                drawLine(colors.onAccent, Offset(center.x, 0f), Offset(center.x, size.height), w, StrokeCap.Round)
+                                drawLine(colors.onAccent, Offset(0f, center.y), Offset(size.width, center.y), w, StrokeCap.Round)
+                            }
                         }
                     }
                 }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    listOfNotNull(weekTag, subtitle).joinToString(" · "),
-                    fontSize = 13.sp, color = colors.muted, style = TabNumStyle,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                if (currentTermWeek != null && week != currentTermWeek) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        "回本周", color = colors.accent, fontSize = 13.sp,
-                        modifier = Modifier.bouncyClick(role = Role.Button) { onChangeWeek(currentTermWeek) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        listOfNotNull(weekTag, subtitle).joinToString(" · "),
+                        fontSize = 13.sp, color = colors.muted, style = TabNumStyle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
+                    if (currentTermWeek != null && week != currentTermWeek) {
+                        Text(
+                            "回本周", color = colors.link, fontSize = 13.sp,
+                            modifier = Modifier.bouncyClick(role = Role.Button) { onChangeWeek(currentTermWeek) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                    if (compactDays.size < 7 && draft == null) {
+                        Text(
+                            text = if (showWeekend) "隐藏空列" else "展开周末",
+                            modifier = Modifier.bouncyClick(role = Role.Button) { showWeekend = !showWeekend }
+                                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
+                            fontSize = 13.sp, color = colors.accent,
+                        )
+                    }
                 }
-                if (compactDays.size < 7 && draft == null) {
-                    Text(
-                        text = if (showWeekend) "隐藏空列" else "展开周末",
-                        modifier = Modifier.bouncyClick(role = Role.Button) { showWeekend = !showWeekend }
-                            .padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
-                        fontSize = 13.sp, color = colors.accent,
-                    )
-                }
+                Spacer(Modifier.height(4.dp))
             }
-            Spacer(Modifier.height(4.dp))
 
             // 用 BoxWithConstraints 统一计算列宽：固定星期日期条 + 下方弹性滚动三时段玻璃卡
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                val railWidthDp = 24f
+                val railWidthDp = 36f * density.fontScale.coerceAtLeast(1f)
                 val maxLanes = remember(weekCourses) {
                     weekCourses.groupBy { it.day }.values
                         .flatMap(::layoutDayLanes)
                         .maxOfOrNull { it.laneCount } ?: 1
                 }
-                val minColW = maxOf(52f, maxLanes * 48f)
+                val minColW = (if (maxLanes > 1) maxLanes * 48f else if (days.size > 5) 36f else 48f) * density.fontScale.coerceAtLeast(1f)
                 val availPerDay = (maxWidth.value - railWidthDp) / days.size
                 val needsHScroll = availPerDay < minColW
                 val colWidthDp = if (needsHScroll) minColW else availPerDay
-                val totalW = railWidthDp + colWidthDp * days.size
+                val totalW = colWidthDp * days.size
+                val scrollDays = if (needsHScroll) Modifier.horizontalScroll(sharedHScroll) else Modifier
+                LaunchedEffect(needsHScroll, todayColumn, density.fontScale) {
+                    if (needsHScroll && todayColumn in days && sharedHScroll.value == 0) {
+                        val offset = ((days.indexOf(todayColumn) + .5f) * colWidthDp - (maxWidth.value - railWidthDp) / 2)
+                        sharedHScroll.scrollTo(with(density) { offset.dp.roundToPx() }.coerceAtLeast(0))
+                    }
+                }
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     // 固定置顶星期条（滚到晚课时依然清晰对应周一..周五，不与状态栏重叠）
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (needsHScroll) Modifier.horizontalScroll(sharedHScroll) else Modifier),
-                    ) {
-                        DayHeaderStrip(
-                            schedule = schedule,
-                            week = week,
-                            view = view,
-                            days = days,
-                            todayColumn = todayColumn,
-                            railWidthDp = railWidthDp,
-                            colWidthDp = colWidthDp,
-                            totalWidthDp = totalW,
-                        )
+                    Row(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.width(railWidthDp.dp))
+                        Box(Modifier.weight(1f).then(scrollDays)) {
+                            DayHeaderStrip(
+                                schedule = schedule,
+                                week = week,
+                                view = view,
+                                days = days,
+                                todayColumn = todayColumn,
+                                colWidthDp = colWidthDp,
+                                totalWidthDp = totalW,
+                                onPickDay = if (draft == null) onPickDay else null,
+                                dueDates = dueDates,
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(8.dp))
 
                     // 上午 / 下午 / 晚间三张独立玻璃卡片：级联惯性弹性滚动
                     ElasticOverscrollBox(
+                        pullToRefresh = onPickDay != null,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .onGloballyPositioned { viewportTop = it.boundsInWindow().top },
+                            .calendarBody().onGloballyPositioned { viewportTop = it.boundsInWindow().top },
                     ) {
                         Column(
                             modifier = Modifier
@@ -399,39 +411,44 @@ fun WeekScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     shownSessions.forEachIndexed { sIdx, segment ->
+                                        // A single-period class needs three lines even when marked.
+                                        val hasSingle = remember(segment, shownCourses) {
+                                            shownCourses.any { course -> course.startSection == course.endSection &&
+                                                segment.periods.any { it.first == course.startSection } }
+                                        }
+                                        val rowHeightDp = (if (hasSingle) 61f else 46f) * density.fontScale.coerceAtLeast(1f)
                                         ElasticCard(index = sIdx, totalCount = totalBlocks.coerceAtLeast(1)) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .then(if (needsHScroll) Modifier.horizontalScroll(sharedHScroll) else Modifier),
-                                            ) {
-                                                SessionGridCard(
-                                                    segment = segment,
-                                                    schedule = schedule,
-                                                    week = shownWeek,
-                                                    view = shownView,
-                                                    weekCourses = shownCourses,
-                                                    days = days,
-                                                    todayColumn = shownTodayCol,
-                                                    nextTodayCourse = nextTodayCourse,
-                                                    now = now,
-                                                    railWidthDp = railWidthDp,
-                                                    colWidthDp = colWidthDp,
-                                                    totalWidthDp = totalW,
-                                                    onOpenCourse = onOpenCourse,
-                                                    ghosts = ghosts,
-                                                    freshGroup = freshGroup,
-                                                    onTapCell = { d, s ->
-                                                        val pair = CourseEditor.pairFor(schedule, s)
-                                                        onAddAt(CourseSlot(d, pair.first, pair.last))
-                                                    },
-                                                    onSelect = { selection = it },
-                                                    onSelectEnd = { slot ->
-                                                        selection = null
-                                                        onAddAt(slot)
-                                                    },
-                                                    onActiveGhostBounds = { ghostBounds = it },
-                                                )
+                                            Row(Modifier.fillMaxWidth()) {
+                                                WeekTimeRail(segment, railWidthDp, rowHeightDp)
+                                                Box(Modifier.weight(1f).then(scrollDays)) {
+                                                    SessionGridCard(
+                                                        segment = segment,
+                                                        schedule = schedule,
+                                                        week = shownWeek,
+                                                        view = shownView,
+                                                        weekCourses = shownCourses,
+                                                        days = days,
+                                                        todayColumn = shownTodayCol,
+                                                        nextTodayCourse = nextTodayCourse,
+                                                        now = now,
+                                                        rowHeightDp = rowHeightDp,
+                                                        colWidthDp = colWidthDp,
+                                                        totalWidthDp = totalW,
+                                                        onOpenCourse = onOpenCourse,
+                                                        ghosts = ghosts,
+                                                        freshGroup = freshGroup,
+                                                        onTapCell = { d, s ->
+                                                            val pair = CourseEditor.pairFor(schedule, s)
+                                                            onAddAt(CourseSlot(d, pair.first, pair.last))
+                                                        },
+                                                        onSelect = { selection = it },
+                                                        onSelectEnd = { slot ->
+                                                            selection = null
+                                                            onAddAt(slot)
+                                                        },
+                                                        onActiveGhostBounds = { ghostBounds = it },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -506,8 +523,36 @@ fun WeekScreen(
                     }
                 }
             }
+            if (onPickDay != null) {
+                val compactActions = density.fontScale > 1.3f
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (compactDays.size < 7 && draft == null) {
+                        val label = if (showWeekend) "收起周末" else "显示周末"
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label }
+                            .bouncyClick(role = Role.Button) { showWeekend = !showWeekend }, contentAlignment = Alignment.CenterStart) {
+                            Text(if (compactActions) (if (showWeekend) "收起" else "周末") else label,
+                                fontSize = 14.sp, color = colors.link)
+                        }
+                    } else Spacer(Modifier.weight(1f))
+                    CirclePagerButton(true, week > weekRange.first) { onChangeWeek(week - 1) }
+                    if (currentTermWeek != null && week != currentTermWeek) {
+                        Box(Modifier.heightIn(min = 48.dp).semantics { contentDescription = "回本周" }
+                            .bouncyClick(role = Role.Button) { onChangeWeek(currentTermWeek) }
+                            .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                            Text(if (compactActions) "本周" else "回本周", color = colors.link, fontSize = 13.sp)
+                        }
+                    } else Spacer(Modifier.width(4.dp))
+                    CirclePagerButton(false, week < weekRange.last) { onChangeWeek(week + 1) }
+                    if (draft == null) Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                        .semantics { contentDescription = addLabel }.bouncyClick(role = Role.Button, onClick = onQuickAdd),
+                        contentAlignment = Alignment.CenterEnd) {
+                        Text(if (compactActions) "加课" else "＋ 添加课程", fontSize = 14.sp, color = colors.link)
+                    }
+                    else Spacer(Modifier.weight(1f))
+                }
+            }
         }
-
     }
 }
 
@@ -516,7 +561,7 @@ private fun CirclePagerButton(left: Boolean, enabled: Boolean, onClick: () -> Un
     val colors = LocalKbColors.current
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .background(colors.surface)
             .alpha(if (enabled) 1f else 0.34f)
@@ -535,21 +580,31 @@ private fun DayHeaderStrip(
     view: Schedule.WeekView,
     days: List<Int>,
     todayColumn: Int?,
-    railWidthDp: Float,
     colWidthDp: Float,
     totalWidthDp: Float,
+    onPickDay: ((java.time.LocalDate) -> Unit)?,
+    dueDates: Map<java.time.LocalDate, Int>,
 ) {
     val colors = LocalKbColors.current
     Row(
         modifier = Modifier
             .width(totalWidthDp.dp)
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(Modifier.width(railWidthDp.dp))
         for (d in days) {
             val date = schedule.dateOf(week, d)
             val isToday = d == todayColumn
+            if (date != null && onPickDay != null) {
+                val mark = when (d) {
+                    in view.offDays -> "休"
+                    in view.makeupDays -> "补"
+                    else -> ""
+                }
+                DateCell(date, isToday, isToday, view.items.count { it.column == d && !it.cancelled },
+                    dueDates[date] ?: 0, schedule.exams.count { it.date == date }, mark, Modifier.width(colWidthDp.dp)) { onPickDay(date) }
+                continue
+            }
             Column(
                 modifier = Modifier.width(colWidthDp.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -596,6 +651,26 @@ private fun DayHeaderStrip(
     }
 }
 
+/** The day header and course grid scroll together, period numbers stay in the viewport. */
+@Composable
+private fun WeekTimeRail(segment: SessionSegment, width: Float, rowHeight: Float) {
+    val colors = LocalKbColors.current
+    Box(Modifier.width(width.dp).height((segment.periods.size * rowHeight).dp)) {
+        segment.periods.forEachIndexed { idx, (num, period) ->
+            Column(
+                Modifier.offset(y = (idx * rowHeight).dp).fillMaxWidth().height(rowHeight.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(num.toString(), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium,
+                    color = colors.muted, style = TabNumStyle)
+                Text(period.start.hm(), fontSize = 11.sp, lineHeight = 14.sp, color = colors.muted,
+                    style = TabNumStyle, maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun SessionGridCard(
     segment: SessionSegment,
@@ -607,7 +682,7 @@ private fun SessionGridCard(
     todayColumn: Int?,
     nextTodayCourse: Schedule.Slot?,
     now: LocalDateTime,
-    railWidthDp: Float,
+    rowHeightDp: Float,
     colWidthDp: Float,
     totalWidthDp: Float,
     onOpenCourse: (Schedule.Course, Int) -> Unit,
@@ -623,11 +698,7 @@ private fun SessionGridCard(
     val periodNums = segment.periods.map { it.first }
     val minSec = periodNums.first()
     val maxSec = periodNums.last()
-    val rowHeightDp = 46f
-    val topBarHeightDp = 28f
     val gridH = segment.periods.size * rowHeightDp
-    val cardShape = RoundedCornerShape(KbShape.card)
-
     val rowIndexOf = remember(segment) {
         segment.periods.mapIndexed { idx, (num, _) -> num to idx }.toMap()
     }
@@ -640,55 +711,17 @@ private fun SessionGridCard(
         segCourses.groupBy { it.day }.values.flatMap(::layoutDayLanes)
     }
 
-    val nowYInGridDp = remember(segment, todayColumn, now) {
+    val nowYInGridDp = remember(segment, todayColumn, now, rowHeightDp) {
         if (todayColumn == null) null else yInSegment(segment.periods, rowHeightDp, now.toLocalTime())
     }
 
-    Column(
-        modifier = Modifier
-            .width(totalWidthDp.dp)
-            .clip(cardShape)
-            .background(colors.surface),
-    ) {
-        // 极轻盈时段微标头（如：上午 · 08:00），替代密密麻麻的 13 个时间标签
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(topBarHeightDp.dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = segment.title,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.text,
-                )
-                Text(
-                    text = segment.startHint,
-                    fontSize = 12.sp,
-                    color = colors.muted,
-                    style = TabNumStyle,
-                )
-            }
-            if (segCourses.isEmpty()) {
-                Text(
-                    text = "无课",
-                    fontSize = 12.sp,
-                    color = colors.muted,
-                )
-            }
-        }
-
+    Column(Modifier.width(totalWidthDp.dp)) {
         // 空白格子：点一下按这一大节加课；长按后上下拖动选多节（不能从已有课程上开始）
         val currentTiles by rememberUpdatedState(tiles)
         val cellAt: androidx.compose.ui.unit.Density.(Offset) -> Pair<Int, Int>? = { off ->
-            val railPx = railWidthDp.dp.toPx()
             val colPx = colWidthDp.dp.toPx()
             val rowPx = rowHeightDp.dp.toPx()
-            val day = if (off.x < railPx) null else days.getOrNull(((off.x - railPx) / colPx).toInt())
+            val day = if (off.x < 0f) null else days.getOrNull((off.x / colPx).toInt())
             val idx = (off.y / rowPx).toInt()
             if (day != null && idx in segment.periods.indices) day to segment.periods[idx].first else null
         }
@@ -701,12 +734,12 @@ private fun SessionGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(gridH.dp)
-                .pointerInput(segment, days, colWidthDp) {
+                .pointerInput(segment, days, colWidthDp, rowHeightDp) {
                     detectTapGestures(onTap = { off ->
                         cellAt(off)?.let { (d, s) -> if (!isOccupied(d, s)) onTapCell(d, s) }
                     })
                 }
-                .pointerInput(segment, days, colWidthDp) {
+                .pointerInput(segment, days, colWidthDp, rowHeightDp) {
                     var anchor: Pair<Int, Int>? = null
                     var current: CourseSlot? = null
                     detectDragGesturesAfterLongPress(
@@ -746,13 +779,12 @@ private fun SessionGridCard(
                 },
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val railPx = railWidthDp.dp.toPx()
                 val colPx = colWidthDp.dp.toPx()
                 val rowPx = rowHeightDp.dp.toPx()
 
                 // 今日列柔和底带
                 if (todayColumn != null) {
-                    val left = railPx + days.indexOf(todayColumn) * colPx
+                    val left = days.indexOf(todayColumn) * colPx
                     drawRect(
                         color = colors.accentSoft.copy(alpha = if (colors.dark) 0.34f else 0.42f),
                         topLeft = Offset(left, 0f),
@@ -769,26 +801,20 @@ private fun SessionGridCard(
                 val softLine = colors.divider.copy(alpha = colors.divider.alpha * 0.8f)
                 for (i in 1 until segment.periods.size) {
                     val y = i * rowPx
-                    drawLine(softLine, Offset(railPx, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
+                    drawLine(softLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
                 }
             }
 
-            // 左侧极窄节次号（仅显示简洁数字 1..5 / 6..10 / 11..13）
-            segment.periods.forEachIndexed { idx, (num, _) ->
-                Box(
-                    modifier = Modifier
-                        .offset(x = 0.dp, y = (idx * rowHeightDp).dp)
-                        .width(railWidthDp.dp)
-                        .height(rowHeightDp.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = num.toString(),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.muted,
-                        style = TabNumStyle,
-                    )
+            // 「现在」时间线：仅出现在包含当前时间的那个时段卡片里
+            if (todayColumn != null && nowYInGridDp != null) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val yPx = nowYInGridDp.dp.toPx()
+                    val colPx = colWidthDp.dp.toPx()
+                    val todayLeft = days.indexOf(todayColumn) * colPx
+                    drawLine(colors.must, Offset(0f, yPx), Offset(todayLeft, yPx), 2.dp.toPx())
+                    val dotPos = Offset(todayLeft, yPx)
+                    drawCircle(color = colors.surface, radius = 4.2.dp.toPx(), center = dotPos)
+                    drawCircle(color = colors.must, radius = 4.dp.toPx(), center = dotPos)
                 }
             }
 
@@ -813,16 +839,17 @@ private fun SessionGridCard(
                 val isNext = !isLive && item?.isNextLesson(nextTodayCourse) == true
                 val isMust = !cancelled && schedule.markFor(origin, originWeek) != null
 
-                val padH = 2.5.dp
-                val padV = 2.5.dp
+                val padH = 2.dp
+                val padV = 2.dp
                 val laneW = colWidthDp / tile.laneCount
-                val leftDp = railWidthDp + days.indexOf(course.day) * colWidthDp + laneW * tile.lane
+                val leftDp = days.indexOf(course.day) * colWidthDp + laneW * tile.lane
                 val blockHeight = ((endIdx - startIdx + 1) * rowHeightDp).dp - padV * 2
                 val blockWidth = laneW.dp - padH * 2
 
                 AiryWeekCourseTile(
                     course = course,
                     spanCount = endIdx - startIdx + 1,
+                    width = blockWidth,
                     isLive = isLive,
                     isNext = isNext,
                     isDone = isDone,
@@ -848,7 +875,7 @@ private fun SessionGridCard(
                 val endIdx = rowIndexOf[s1] ?: continue
                 val overlapsTile = tiles.any { it.course.day == g.slot.day && it.course.startSection <= g.slot.end && g.slot.start <= it.course.endSection }
                 val laneW = if (overlapsTile) colWidthDp / 2 else colWidthDp
-                val leftDp = railWidthDp + days.indexOf(g.slot.day) * colWidthDp + if (overlapsTile) laneW else 0f
+                val leftDp = days.indexOf(g.slot.day) * colWidthDp + if (overlapsTile) laneW else 0f
                 GhostTile(
                     ghost = g,
                     modifier = Modifier
@@ -868,32 +895,7 @@ private fun SessionGridCard(
                 )
             }
 
-            // 「现在」时间线：仅出现在包含当前时间的那个时段卡片里
-            if (todayColumn != null && nowYInGridDp != null) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val yPx = nowYInGridDp.dp.toPx()
-                    val railPx = railWidthDp.dp.toPx()
-                    val colPx = colWidthDp.dp.toPx()
-                    val todayLeft = railPx + days.indexOf(todayColumn) * colPx
-                    val todayRight = todayLeft + colPx
 
-                    drawLine(
-                        color = colors.accent.copy(alpha = 0.24f),
-                        start = Offset(railPx, yPx),
-                        end = Offset(size.width, yPx),
-                        strokeWidth = 0.9.dp.toPx(),
-                    )
-                    drawLine(
-                        color = colors.accent,
-                        start = Offset(todayLeft, yPx),
-                        end = Offset(todayRight, yPx),
-                        strokeWidth = 2.dp.toPx(),
-                    )
-                    val dotPos = Offset(todayLeft, yPx)
-                    drawCircle(color = colors.surface, radius = 4.2.dp.toPx(), center = dotPos)
-                    drawCircle(color = colors.accent, radius = 2.8.dp.toPx(), center = dotPos)
-                }
-            }
         }
     }
 }
@@ -902,14 +904,15 @@ private fun SessionGridCard(
 private fun AiryWeekCourseTile(
     course: Schedule.Course,
     spanCount: Int,
+    width: androidx.compose.ui.unit.Dp,
     isLive: Boolean,
     isNext: Boolean,
     isDone: Boolean,
     isMust: Boolean,
+    modifier: Modifier = Modifier,
     cancelled: Boolean = false,
     makeup: Boolean = false,
     fresh: Boolean = false,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = LocalKbColors.current
@@ -923,37 +926,45 @@ private fun AiryWeekCourseTile(
         }
     }
     val tint = colors.tintForCourse(course.name, colorOverrides)
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
 
     val bg = when {
-        isLive -> colors.accent
+        isLive -> Color(if (colors.dark) 0xFF24427A else 0xFF1F3B6E)
         isNext -> if (isMust) colors.mustSoft else colors.accentSoft
-        cancelled || isDone -> if (colors.dark) Color(0xFF1A2232) else Color(0xFFF3F5F8)
+        cancelled -> if (colors.dark) Color(0xFF1A2232) else Color(0xFFF3F5F8)
         else -> tint.bg
     }
     val borderColor = when {
-        isNext && isMust -> colors.must
+        isMust -> colors.must
         isNext -> colors.accent
         isLive -> Color.Transparent
         cancelled -> colors.border
-        isDone -> Color.Transparent
+        isDone -> tint.ink.copy(alpha = if (colors.dark) .40f else .27f)
         else -> tint.ink.copy(alpha = if (colors.dark) 0.16f else 0.10f)
     }
     val titleColor = when {
-        isLive -> colors.onAccent
+        isLive -> Color.White
         isNext -> colors.text
-        cancelled || isDone -> colors.muted
+        cancelled -> colors.muted
         else -> tint.ink
     }
     val roomColor = when {
-        isLive -> colors.onAccent.copy(alpha = 0.84f)
+        isLive -> Color.White.copy(alpha = 0.84f)
         isNext -> if (isMust) colors.mustInk else colors.accent
-        cancelled || isDone -> colors.muted
+        cancelled -> colors.muted
         else -> tint.ink.copy(alpha = 0.86f)
     }
 
     val displayName = compactWeekName(course.name)
     val showRoom = hasValidRoom(course.room)
+    val narrow = width.value / LocalDensity.current.fontScale < 43f
+    val marked = cancelled || makeup || isNext
+    val marker = when {
+        cancelled -> "停课"
+        makeup -> if (width.value / LocalDensity.current.fontScale < 54f) "补课" else "调休补课"
+        isNext -> if (narrow) "下节" else "下一节"
+        else -> ""
+    }
 
     Box(
         modifier = modifier
@@ -977,74 +988,67 @@ private fun AiryWeekCourseTile(
             .background(bg)
             .then(
                 if (borderColor != Color.Transparent) {
-                    Modifier.border(if (isNext) 1.5.dp else 0.75.dp, borderColor, shape)
+                    Modifier.border(if (isNext || isMust) 1.5.dp else 0.75.dp, borderColor, shape)
                 } else {
                     Modifier
                 }
             )
+            .semantics {
+                val status = when {
+                    isLive -> "正在上课"
+                    makeup -> "调休补课"
+                    isNext -> "下一节"
+                    else -> marker
+                }
+                contentDescription = listOf(status, course.name, course.room.takeIf { showRoom }.orEmpty())
+                    .filter(String::isNotBlank).joinToString("，")
+            }
             .bouncyClick(pressedScale = 0.93f, onClick = onClick),
     ) {
-        // 不得翘课：非下一节时用左侧内嵌圆角朱红指示条；若是下一节则整圈朱红细描边，避免双红线堆叠
-        val showLeftMustBar = isMust && !isNext
-        if (showLeftMustBar) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 3.dp, top = 5.dp, bottom = 5.dp)
-                    .width(2.8.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(if (isLive) Color(0xFFFFB4B9) else colors.must),
-            )
-        }
-
+        val single = spanCount == 1
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    start = if (showLeftMustBar) 8.dp else 6.dp,
-                    end = 5.dp,
-                    top = 4.dp,
-                    bottom = 3.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = if (narrow) 2.dp else 4.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            if (cancelled || makeup || (isNext && spanCount >= 2)) {
-                Text(
-                    text = when {
-                        cancelled -> "停课"
-                        makeup -> "调休补课"
-                        else -> "下一节"
-                    },
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (cancelled) colors.must else colors.accent,
-                    maxLines = 1,
-                )
+            if (marked) {
+                Text(marker, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                    color = if (cancelled) colors.must else if (isLive) Color.White else colors.accent, maxLines = 1)
             }
             Text(
                 text = displayName,
+                modifier = Modifier.fillMaxWidth(),
                 fontSize = 12.sp,
-                lineHeight = 14.5.sp,
+                lineHeight = 14.sp,
                 fontWeight = if (isDone || cancelled) FontWeight.Normal else FontWeight.SemiBold,
                 textDecoration = if (cancelled) TextDecoration.LineThrough else null,
                 color = titleColor,
-                maxLines = if (spanCount >= 3) 4 else if (showRoom) 2 else 3,
+                maxLines = when {
+                    single -> 1
+                    spanCount >= 3 -> 4
+                    isLive && !marked -> 3
+                    showRoom -> 2
+                    else -> 3
+                },
                 overflow = TextOverflow.Ellipsis,
             )
             if (showRoom) {
-                Text(
-                    text = compactWeekRoom(course.room),
-                    fontSize = 10.5.sp,
-                    lineHeight = 12.5.sp,
-                    color = roomColor,
-                    maxLines = if (spanCount >= 2) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val room = remember(course.room, single, narrow) { weekRoomLines(course.room, single, narrow) }
+                Text(room, Modifier.fillMaxWidth(), fontSize = 11.sp, lineHeight = 13.sp, color = roomColor,
+                    maxLines = if (single) 1 else 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
+
+private val roomSuffix = Regex("""^([\s\S]*?)\s*([A-Za-z]?\d[\dA-Za-z-]*)$""")
+
+/** Keep the door number on its own line even when a status label occupies the top row. */
+internal fun weekRoomLines(raw: String, single: Boolean, narrow: Boolean): String {
+    val room = compactWeekRoom(raw)
+    val (building, number) = roomSuffix.matchEntire(room)?.destructured ?: return room
+    if (single || building.isBlank()) return number
+    val short = building.trim().removeSuffix("中心").let { if (narrow) it.removeSuffix("楼").take(2) else it.take(3) }
+    return "$short\n$number"
 }
 
 /**
@@ -1174,7 +1178,7 @@ private fun GhostTile(ghost: GhostSlot, modifier: Modifier = Modifier) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(ghost.label, fontSize = 11.sp, lineHeight = 13.5.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(ghost.time, fontSize = 10.5.sp, lineHeight = 12.5.sp, color = ink, maxLines = 1, style = TabNumStyle)
+            Text(ghost.time, fontSize = 11.sp, lineHeight = 12.5.sp, color = ink, maxLines = 1, style = TabNumStyle)
         }
     }
 }

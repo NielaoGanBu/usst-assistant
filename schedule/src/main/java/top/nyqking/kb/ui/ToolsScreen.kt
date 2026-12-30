@@ -5,11 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,8 +67,6 @@ fun ToolsScreen(
         (0L..150L).asSequence().map { schoolDate.plusDays(it) }.firstOrNull { schedule.calendar[it]?.off == true }
     }
 
-    val colors = LocalKbColors.current
-    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 660
     val gpa = state.gpa
     val offDays = nextOff?.let { ChronoUnit.DAYS.between(schoolDate, it) }
     val holiday = when {
@@ -77,62 +75,48 @@ fun ToolsScreen(
         else -> "${schedule.calendar[nextOff]?.name?.ifBlank { null } ?: "放假"} · ${nextOff.withWeekday()} 起"
     }
 
-    ElasticOverscrollBox(Modifier.fillMaxSize()) {
+    val scroll = rememberScrollState()
+    val canvas = LocalKbColors.current.bg
+    ElasticOverscrollBox(Modifier.fillMaxSize(), pullToRefresh = true) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            Modifier.fillMaxSize().drawWithContent {
+                drawContent()
+                if (scroll.value > 0) {
+                    val fade = 20.dp.toPx().coerceAtMost(size.height)
+                    if (fade > 0f) drawRect(
+                        brush = Brush.verticalGradient(0f to canvas, .18f to canvas, 1f to canvas.copy(alpha = 0f), endY = fade),
+                        size = Size(size.width, fade),
+                    )
+                }
+            }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 46.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ElasticCard(index = 0, totalCount = 5) { dormCard() }
-            ElasticCard(index = 1, totalCount = 5) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!compact) Text("考试与教务", modifier = Modifier.padding(top = 10.dp), color = colors.text,
-                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    ToolRow(
-                        glyph = MenuGlyph.EXAM, title = "考试安排", detail = exam.second,
-                        status = exam.first, urgent = exam.third, onClick = onOpenExams,
-                    )
+            ElasticCard(index = 0, totalCount = 3) { dormCard() }
+            ElasticCard(index = 1, totalCount = 3) {
+                ToolGroup("教务") {
+                    ToolRow(MenuGlyph.EXAM, "考试安排", exam.second, exam.first, exam.third, onOpenExams)
+                    ToolDivider()
                     selection()
+                    ToolDivider()
+                    ToolRow(MenuGlyph.GRADES, "成绩与 GPA",
+                        gpa?.let { String.format(Locale.CHINA, "绩点 %.2f · %s 学分", it.weightedGpa, trimCredits(it.passedCredits)) }
+                            ?: "查成绩与绩点试算", onClick = onOpenGrades)
+                    ToolDivider()
+                    ToolRow(MenuGlyph.FREE_ROOM, "空教室", "按日期和节次查询", onClick = onOpenFreeRooms)
                 }
             }
-            ElasticCard(index = 2, totalCount = 5) {
-                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ToolTile(
-                        glyph = MenuGlyph.GRADES, title = "成绩与 GPA", modifier = Modifier.weight(1f).fillMaxHeight(),
-                        detail = gpa?.let { String.format(Locale.CHINA, "绩点 %.2f · %s 学分", it.weightedGpa, trimCredits(it.passedCredits)) }
-                            ?: "查成绩与绩点试算",
-                        onClick = onOpenGrades,
-                    )
-                    ToolTile(
-                        glyph = MenuGlyph.FREE_ROOM, title = "空教室", modifier = Modifier.weight(1f).fillMaxHeight(),
-                        detail = "按日期和节次查询", onClick = onOpenFreeRooms,
-                    )
-                }
-            }
-            ElasticCard(index = 3, totalCount = 5) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!compact) Text("日程与分享", modifier = Modifier.padding(top = 10.dp), color = colors.text,
-                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ToolTile(
-                            glyph = MenuGlyph.TASK, title = "个人待办", modifier = Modifier.weight(1f).fillMaxHeight(),
-                            detail = openTasks.firstOrNull()?.let {
-                                "${openTasks.size} 项 · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}"
-                            } ?: "记录日程和截止时间",
-                            onClick = onOpenAgenda,
-                        )
-                        ToolTile(
-                            glyph = MenuGlyph.COMPARE, title = "和同学对比", modifier = Modifier.weight(1f).fillMaxHeight(),
-                            detail = if (state.friendCount > 0) "已导入 ${state.friendCount} 位同学" else "找共同空闲时间",
-                            onClick = onOpenCompare,
-                        )
-                    }
-                }
-            }
-            ElasticCard(index = 4, totalCount = 5) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surface)) {
+            ElasticCard(index = 2, totalCount = 3) {
+                ToolGroup("日程与分享") {
+                    ToolRow(MenuGlyph.TASK, "个人待办", openTasks.firstOrNull()?.let {
+                        "${openTasks.size} 项 · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}"
+                    } ?: "记录日程和截止时间", onClick = onOpenAgenda)
+                    ToolDivider()
+                    ToolRow(MenuGlyph.COMPARE, "和同学对比",
+                        if (state.friendCount > 0) "已导入 ${state.friendCount} 位同学" else "找共同空闲时间", onClick = onOpenCompare)
+                    ToolDivider()
                     ToolRow(MenuGlyph.SHARE, "分享与锁屏壁纸", "生成课表链接、二维码或壁纸", onClick = onOpenShare)
                     if (schedule.isUsst) {
-                        HorizontalDivider(Modifier.padding(start = 56.dp), color = colors.divider)
+                        ToolDivider()
                         ToolRow(MenuGlyph.HOLIDAY, "放假与调休", holiday, onClick = onOpenHolidays)
                     }
                 }
@@ -141,9 +125,22 @@ fun ToolsScreen(
     }
 }
 
+@Composable
+private fun ToolGroup(title: String, rows: @Composable () -> Unit) {
+    val c = LocalKbColors.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, Modifier.padding(start = 4.dp, top = 6.dp), color = c.text,
+            fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surface)) { rows() }
+    }
+}
+
+@Composable
+private fun ToolDivider() = HorizontalDivider(Modifier.padding(start = 48.dp), color = LocalKbColors.current.divider)
+
 private fun trimCredits(v: Double): String = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
 
-/** 考试卡片：（大字，小字，是否 7 天内要考） */
+/** 考试卡片：（大字，小字，是否今天要考） */
 private fun examCard(schedule: Schedule, now: ZonedDateTime): Triple<String, String, Boolean> {
     if (!schedule.examsKnown) return Triple("没读到", "上次更新课表时没读到考试信息，点开重新读取", false)
     val upcoming = schedule.upcomingExams(now.toInstant())
@@ -163,37 +160,11 @@ private fun examCard(schedule: Schedule, now: ZonedDateTime): Triple<String, Str
                 "${start.toLocalDate().withWeekday()} ${start.toLocalTime().hm()}",
                 next.room.takeIf { it.isNotBlank() },
             ).joinToString(" · ") + if (pending.isNotEmpty()) "；另有 ${pending.size} 门待公布" else ""
-            Triple(stat, sub, days <= 7)
+            Triple(stat, sub, days == 0L)
         }
         pending.isNotEmpty() -> Triple("${pending.size} 门待公布", pending.take(3).joinToString("、") { it.name } + " · 时间和考场还没公布", false)
         schedule.exams.isEmpty() -> Triple("还没排考试", "教务排好后会出现在这里，并自动提醒", false)
         else -> Triple("都考完了", "这学期的考试已经结束", false)
-    }
-}
-
-@Composable
-private fun ToolTile(
-    glyph: MenuGlyph,
-    title: String,
-    detail: String,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val c = LocalKbColors.current
-    val shape = RoundedCornerShape(KbShape.card)
-    Column(
-        modifier.heightIn(min = 76.dp).clip(shape).background(c.surface)
-            .bouncyClick(pressedScale = .97f, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(30.dp).background(c.accentSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                MenuIcon(glyph, c.accent)
-            }
-            Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp)
-        }
-        Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -208,22 +179,21 @@ internal fun ToolRow(
 ) {
     val c = LocalKbColors.current
     val tint = if (urgent) c.mustInk else c.accent
-    val shape = RoundedCornerShape(16.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(if (urgent) c.mustSoft else c.surface)
+        Modifier.fillMaxWidth().heightIn(min = 58.dp)
             .bouncyClick(pressedScale = .98f, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 10.dp),
+            .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         Box(
-            Modifier.size(30.dp).background(if (urgent) c.must.copy(alpha = .09f) else c.accentSoft, RoundedCornerShape(10.dp)),
+            Modifier.size(22.dp),
             contentAlignment = Alignment.Center,
         ) { MenuIcon(glyph, tint) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
-                if (status != null) Text(status, color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp, style = TabNumStyle)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f, fill = false))
+                if (status != null) Text(status, Modifier.weight(1f, fill = false), color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp, style = TabNumStyle)
             }
             Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

@@ -33,20 +33,21 @@ class UnifiedScanTest {
 
     @Test fun onlyAButtonCanReachScanAndStudyRemembersItsLeaf() {
         val dock = DockPage.dock(true)
-        assertEquals(listOf("今天", "课表", "扫码", "学习", "校园"), dock.map { it.label })
+        assertEquals(listOf("今天", "学习", "校园"), dock.map { it.label })
         assertEquals(DockPage.pages(true), dock.filterIsInstance<DockPage>())
         assertEquals(DockPage.pages(false), DockPage.dock(false))
-        assertEquals(listOf(0f, 1f, 3f, 4f), (0..3).map { DockPage.progress(it.toFloat(), true) })
-        assertEquals(2f, DockPage.progress(2f, false))
-        assertEquals(3, dock.dragDestination(1, 2f))
-        assertEquals(1, dock.dragDestination(3, 2f))
-        for (start in listOf(0, 1, 3, 4)) for (x in -2..43) {
-            assertNotSame(DockItem.Scan, dock[dock.dragDestination(start, x / 10f)])
+        assertEquals(2, dock.dragDestination(4f))
+        assertEquals(0, dock.dragDestination(-1f))
+        for (x in -2..43) {
+            val target = dock.dragDestination(x / 10f)
+            assertEquals((x + 5).div(10).coerceIn(0, 2), target)
+            assertNotSame(DockItem.Scan, dock[target])
         }
-        assertNull(scanSwipe(40f, 400))
-        assertEquals(DockPage.Schedule, scanSwipe(100f, 400))
-        assertEquals(DockPage.Study, scanSwipe(-100f, 400))
-        assertEquals(LiteTab.Courses, scanSwipe(-100f, 400)?.target(LiteTab.Courses))
+        assertEquals(false, scanSwipe(40f, 400))
+        assertEquals(true, scanSwipe(100f, 400))
+        assertEquals(false, scanSwipe(-100f, 400))
+        assertEquals(false, scanSwipe(120f, 0))
+        assertEquals(LiteTab.Courses, DockPage.Study.target(LiteTab.Courses))
     }
 
     @Test fun precedenceUsesTheSameAttendanceAndStrictDisplayParsers() {

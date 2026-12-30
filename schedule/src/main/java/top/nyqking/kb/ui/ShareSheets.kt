@@ -292,7 +292,7 @@ internal fun PasteShareDialog(onPreview: (String) -> Unit, onDismiss: () -> Unit
     val colors = LocalKbColors.current
     var text by remember { mutableStateOf("") }
     val payload = remember(text) { ShareCodec.payloadFromText(text) }
-    KbSheet(onDismiss) {
+    KbSheet(onDismiss) { dismiss ->
         Text("打开课表分享链接", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.text)
         Spacer(Modifier.height(8.dp))
         Text("在本机预览，确认后才保存。", fontSize = 13.sp, color = colors.muted)
@@ -309,7 +309,7 @@ internal fun PasteShareDialog(onPreview: (String) -> Unit, onDismiss: () -> Unit
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.weight(1f)) {
-                SheetButton("取消", primary = false, onClick = onDismiss)
+                SheetButton("取消", primary = false, onClick = dismiss)
             }
             Box(Modifier.weight(1f)) {
                 androidx.compose.material3.Button(

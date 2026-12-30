@@ -1,7 +1,6 @@
 package top.nyqking.kb.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -122,14 +121,13 @@ internal fun QuietKeeperCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surfaceSubtle)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (on) "自动保活已开启" else "自动保活", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                Text(if (on) "自动保活已开启" else "自动保活", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.text)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     when {
@@ -141,7 +139,7 @@ internal fun QuietKeeperCard(
                             State.UNAUTHORIZED, State.READY -> "用 Shizuku 授权一次即可长期生效，之后不再依赖它。"
                         }
                     },
-                    fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted,
+                    fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
                 )
             }
             Spacer(Modifier.width(10.dp))
@@ -149,9 +147,8 @@ internal fun QuietKeeperCard(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (quiet) colors.surface else colors.accent)
-                    .border(1.dp, if (quiet) colors.border else colors.accent, RoundedCornerShape(999.dp))
                     .bouncyClick(enabled = !busy, role = Role.Button, onClick = if (on) onTurnOff else onTurnOn)
-                    .heightIn(min = 32.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -166,7 +163,7 @@ internal fun QuietKeeperCard(
                     },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (quiet) colors.text else colors.onAccent,
+                    color = if (quiet) colors.accent else colors.onAccent,
                 )
             }
         }
@@ -175,7 +172,7 @@ internal fun QuietKeeperCard(
             Spacer(Modifier.height(8.dp))
             Text(
                 "开启时会放行通知、闹钟和电池，并使用系统的“通知使用权”保持运行，但不读取任何通知。",
-                fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted,
+                fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
         }
     }

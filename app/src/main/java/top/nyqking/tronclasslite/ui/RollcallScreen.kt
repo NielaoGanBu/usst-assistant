@@ -42,11 +42,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,8 +65,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +80,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.nyqking.kb.ui.CampusModalBottomSheet
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.BeaconScanner
 import top.nyqking.tronclasslite.data.Fmt
@@ -164,6 +165,12 @@ fun RollcallScreen(app: AppState, state: LazyListState, hasDock: Boolean = true)
     }
 
     val live = app.rollcalls.filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
+    androidx.compose.runtime.LaunchedEffect(app.shortcutId) {
+        val id = app.shortcutId ?: return@LaunchedEffect
+        app.shortcutId = null
+        live.singleOrNull { it.id == id && it.kind != RollcallKind.MANUAL && it.kind != RollcallKind.UNKNOWN }
+            ?.let(::openRollcallSheet)
+    }
     val history = app.rollcalls.filter { Fmt.attendanceBucket(it) != Fmt.AttendanceBucket.IN_PROGRESS }
     val totalCards = (1 + (if (live.isNotEmpty()) live.size else 1) + history.size).coerceAtLeast(2)
 
@@ -298,17 +305,15 @@ fun RollcallScreen(app: AppState, state: LazyListState, hasDock: Boolean = true)
             liteValue = liteValue,
             liteFailed = detailFailed,
         )
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        CampusModalBottomSheet(
             onDismissRequest = {
                 detailJob?.cancel()
                 activeSheetTarget = null
             },
-            sheetState = sheetState,
             containerColor = p.raised,
             scrimColor = p.scrim,
             shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
-        ) {
+        ) { dismiss ->
             RollcallActionSheet(
                 app = app,
                 item = target,
@@ -318,10 +323,7 @@ fun RollcallScreen(app: AppState, state: LazyListState, hasDock: Boolean = true)
                 manualBluetooth = manualBluetooth,
                 onManualBluetoothChange = { manualBluetooth = it },
                 onRetryDetail = { loadRadarDetail(target) },
-                onDismiss = {
-                    detailJob?.cancel()
-                    activeSheetTarget = null
-                },
+                onDismiss = dismiss,
             )
         }
     }
@@ -530,17 +532,17 @@ private fun RollcallNumberPad(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("输入老师公布的 4 位数字口令", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+        Text("输入老师公布的数字口令，最多 8 位", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
         Row(
-            modifier = Modifier.padding(bottom = 8.dp).widthIn(max = if (expanded) 400.dp else 254.dp).fillMaxWidth()
+            modifier = Modifier.padding(bottom = 8.dp).widthIn(max = if (expanded) 400.dp else 268.dp).fillMaxWidth()
                 .semantics(mergeDescendants = true) { contentDescription = "数字口令，已输入 ${code.length} 位" },
-            horizontalArrangement = Arrangement.spacedBy(if (expanded) 5.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (expanded) 5.dp else 12.dp),
         ) {
             repeat(code.length.coerceAtLeast(4)) { index ->
                 val filled = index < code.length
                 val current = enabled && index == code.length
                 Box(
-                    Modifier.weight(1f).heightIn(min = 56.dp)
+                    Modifier.weight(1f).heightIn(min = 68.dp)
                         .background(if (filled) p.primarySoft else p.cardAlt, shape)
                         .then(if (current) Modifier.border(2.dp, p.primary, shape) else Modifier),
                     contentAlignment = Alignment.Center,
@@ -548,7 +550,7 @@ private fun RollcallNumberPad(
                     if (filled) {
                         Text(
                             code[index].toString(), color = p.primary, maxLines = 1,
-                            style = MaterialTheme.typography.displaySmall.copy(fontSize = if (expanded) 24.sp else 30.sp),
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = if (expanded) (24f / androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)).sp else 30.sp),
                         )
                     } else if (current) {
                         Box(Modifier.size(2.dp, 24.dp).background(p.primary, CircleShape))
@@ -570,7 +572,7 @@ private fun RollcallNumberPad(
                         else -> p.ink
                     }
                     Box(
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 54.dp)
                             .clip(shape)
                             .semantics {
                                 role = Role.Button
@@ -614,6 +616,7 @@ private fun RollcallActionSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val feedbackHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var numberCode by remember(item.id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -874,7 +877,9 @@ private fun RollcallActionSheet(
         }
 
         feedback?.let { (ok, msg) ->
-            Surface(shape = RoundedCornerShape(12.dp), color = if (ok) p.okSoft else p.amberSoft) {
+            Surface(modifier = Modifier.semantics {
+                liveRegion = if (ok) LiveRegionMode.Polite else LiveRegionMode.Assertive
+            }, shape = RoundedCornerShape(12.dp), color = if (ok) p.okSoft else p.amberSoft) {
                 Text(
                     text = msg,
                     color = if (ok) p.ok else p.amber,
@@ -884,8 +889,11 @@ private fun RollcallActionSheet(
             }
         }
 
+        // A short code explicitly supplied by the school is valid. Never prefill or submit it.
+        val minimumDigits = item.numberCode?.takeIf { it.all(Char::isDigit) }?.length?.takeIf { it in 1..MaxNumberDigits }
+            ?: if (top.nyqking.kb.CampusSession.isUsst(app.store.baseUrl)) 4 else 1
         val readyToSubmit = when (item.kind) {
-            RollcallKind.NUMBER -> numberCode.isNotBlank() && !busy
+            RollcallKind.NUMBER -> numberCode.length in minimumDigits..MaxNumberDigits && !busy
             RollcallKind.SELF_REGISTRATION -> !busy
             RollcallKind.RADAR -> RollcallProtocol.radarReadyToSubmit(
                 busy = busy,
@@ -941,10 +949,13 @@ private fun RollcallActionSheet(
                     val outcome = result.getOrElse { e -> AnswerOutcome(false, e.message ?: "请求失败") }
                     busy = false
                     feedback = outcome.ok to outcome.message
+                    feedbackHaptic.performHapticFeedback(if (outcome.ok)
+                        androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm
+                    else androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject)
                     if (outcome.ok) {
                         app.showNotice(outcome.message)
                         app.loadRollcalls(quiet = true)
-                        delay(360)
+                        delay(1500)
                         onDismiss()
                     }
                 }

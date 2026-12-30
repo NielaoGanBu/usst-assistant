@@ -221,7 +221,7 @@ private fun CameraPreview(
 @Composable
 internal fun ScanViewfinder(
     frames: ScanFrames, active: Boolean, title: String, hint: String,
-    manual: Boolean = false, error: String? = null, onClose: () -> Unit,
+    onManual: (() -> Unit)? = null, error: String? = null, onClose: () -> Unit,
     parentHandlesTouch: Boolean = false,
     onEmpty: () -> Unit = {}, onRead: (String) -> Boolean,
 ) {
@@ -281,7 +281,8 @@ internal fun ScanViewfinder(
         onDispose { frames.pause() }
     }
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C111C))
-        .then(if (parentHandlesTouch) Modifier else Modifier.pauseScanOnTouch(frames))) {
+        .then(if (parentHandlesTouch) Modifier else Modifier.pauseScanOnTouch(frames))
+        .then(if (onManual == null) Modifier else Modifier.scanSwipeBack { frames.pause(); onClose() })) {
         if (showPreview) {
             preview(frames, torch, zoom, { ticket, raw ->
                 if (isLive() && ticket === frames.capture()) {
@@ -379,7 +380,7 @@ internal fun ScanViewfinder(
         }
         if (showPreview && error == null) Column(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                .padding(horizontal = 20.dp).padding(bottom = if (manual) 62.dp else 26.dp),
+                .padding(horizontal = 20.dp).padding(bottom = if (onManual != null) 62.dp else 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -432,9 +433,9 @@ internal fun ScanViewfinder(
             }
         }
 
-        if (manual) {
+        if (onManual != null) {
             androidx.compose.material3.TextButton(
-                onClick = { frames.pause(); onClose() },
+                onClick = { frames.pause(); onManual() },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
                     .padding(bottom = if (error == null) 8.dp else 94.dp),
             ) { Text("手动输入设备编号", color = Color.White) }

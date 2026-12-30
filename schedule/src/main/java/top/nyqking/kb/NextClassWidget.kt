@@ -6,15 +6,69 @@ import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.util.Log
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+
+/**
+ * 监听跟随已安装的小组件，独立于哪一个服务保活。进程被回收后，由闹钟、Job 或服务重连恢复。
+ * 仅用 Application 注册一次，最后一个组件移除或退出课表账号时解除。
+ */
+internal object WidgetClock : BroadcastReceiver() {
+    private val executor = Dispatchers.IO.asExecutor()
+    private var listening = false
+
+    // 由 WidgetUpdater 的同一把锁保护。
+    fun listen(ctx: Context, enabled: Boolean) {
+        if (listening == enabled) return
+        val app = ctx.applicationContext
+        runCatching {
+            if (enabled) {
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_TIME_TICK)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                }
+                ContextCompat.registerReceiver(app, this, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            } else {
+                app.unregisterReceiver(this)
+            }
+            listening = enabled
+        }.onFailure { Log.w("WidgetClock", "Unable to change widget listener", it) }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_TIME_TICK && !WidgetUpdater.needsMinute(context)) return
+        dispatch(context, goAsync())
+    }
+
+    enum class Source { CLOCK, SERVICE, CLASS_SESSION }
+
+    fun dispatch(ctx: Context, pending: PendingResult? = null, source: Source = Source.CLOCK) {
+        val app = ctx.applicationContext
+        executor.execute {
+            try {
+                val result = WidgetUpdater.onTick(app, reconnect = source == Source.SERVICE)
+                if (result == WidgetUpdater.TickResult.RECOVERED) {
+                    KeepAlive.resyncReminders(app, sessionSynced = source == Source.CLASS_SESSION)
+                }
+            } catch (e: Exception) {
+                Log.w("WidgetClock", "Widget refresh failed", e)
+            } finally {
+                pending?.finish()
+            }
+        }
+    }
+}
 
 /** 所有上理助手桌面小组件共用的基类，共享同一套精准定时刷新机制。 */
 abstract class KbWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == WidgetUpdater.ACTION_TICK) {
-            WidgetHealth.tickArrived(context)
-            WidgetUpdater.updateAll(context)
+            WidgetClock.dispatch(context, goAsync())
         } else {
             super.onReceive(context, intent)
         }

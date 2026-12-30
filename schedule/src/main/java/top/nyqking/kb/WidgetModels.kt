@@ -69,7 +69,7 @@ object WidgetModels {
         val must = s.mustReason(next) != null
         val localStart = next.startInstant.atZone(zone)
         val wait = Duration.between(now, next.startAt)
-        val ticking = !wait.isNegative && wait.toHours() < TICK_WINDOW_HOURS
+        val ticking = !wait.isNegative && wait <= Duration.ofHours(TICK_WINDOW_HOURS)
         return Countdown(
             kind = Countdown.Kind.NEXT,
             label = if (ticking) "距上课" else "下一节",

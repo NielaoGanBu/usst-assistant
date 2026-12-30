@@ -112,8 +112,9 @@ internal object DormNetworkStore {
     }
 
     fun read(context: Context, profile: String?, provisioned: DormEndpoint? = null): DormNetwork {
+        if (profile.isNullOrBlank()) return DormNetwork.Direct
         val settings = prefs(context).all
-        if (profile.isNullOrBlank() || settings["owner"] != profile) return DormNetwork.Direct
+        if (settings["owner"] != profile) return DormNetwork.Direct
         if (settings["automatic"] == true) {
             // 新版本替换接入服务后重新征得同意，旧的动态设备证书不发给新地址。
             if (provisioned == null) return DormNetwork.Direct

@@ -80,6 +80,7 @@ data class KbColors(
     val tickMajor: Color,
     val tickMinor: Color,
     val courseTints: List<CourseTint>,
+    val link: Color = accent,
 )
 
 private val LightKbColors = KbColors(
@@ -232,7 +233,7 @@ internal fun CampusPalette(
     val colors = base.copy(
         bg = host.background, surface = host.surface, surfaceElevated = host.surfaceContainerHigh,
         surfaceSubtle = host.surfaceVariant, border = host.outline, divider = host.outlineVariant,
-        text = host.onSurface, muted = host.onSurfaceVariant, accent = host.primary,
+        text = host.onSurface, muted = host.onSurfaceVariant, accent = host.primary, link = host.secondary,
         accentSoft = host.primaryContainer, onAccent = host.onPrimary, courseTints = tints,
         dockActiveBg = host.primary, dockActiveInk = host.onPrimary,
         must = host.tertiary, onMust = host.onTertiary, mustSoft = host.tertiaryContainer,

@@ -9,6 +9,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.nyqking.kb.ui.compactWeekRoom
+import top.nyqking.kb.ui.weekRoomLines
+import top.nyqking.kb.ui.offTrackColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 class UsstIntegrationTest {
     private val data = JSONObject().put("courses", JSONArray())
@@ -78,7 +82,25 @@ class UsstIntegrationTest {
         }
     }
 
+    @Test fun uncheckedTrackStaysDistinctAcrossProfileSurfaces() {
+        for ((dark, backgrounds) in listOf(
+            false to listOf(0xFFFFFFFF, 0xFFF1F3F7, 0xFFE6E9F0, 0xFFDCE0E9, 0xFFFCEDE9),
+            true to listOf(0xFF000000, 0xFF0E1219, 0xFF0B0F16, 0xFF171C26, 0xFF212836, 0xFF2C3444, 0xFF36190F),
+        )) {
+            val track = offTrackColor(dark).luminance() + .05f
+            for (background in backgrounds) {
+                val surface = Color(background).luminance() + .05f
+                val ratio = maxOf(track, surface) / minOf(track, surface)
+                assertTrue("Track contrast $ratio on ${background.toString(16)}", ratio >= 3f)
+            }
+        }
+    }
+
     @Test fun roomAbbreviationsKeepTheDoorNumber() {
+        assertEquals("一教\n302", weekRoomLines("第一教学楼 302", single = false, narrow = true))
+        assertEquals("基础\n306", weekRoomLines("基础楼306", single = false, narrow = true))
+        assertEquals("实验\nB203", weekRoomLines("实验中心 B203", single = false, narrow = true))
+        assertEquals("B203", weekRoomLines("实验中心 B203", single = true, narrow = true))
         assertEquals("一教 302", compactWeekRoom("第一教学楼 302"))
         assertEquals("二教 108", compactWeekRoom("二教学楼108"))
         assertEquals("实验中心\n106", compactWeekRoom("实验中心 106"))
