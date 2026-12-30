@@ -158,6 +158,9 @@ protocol WalletVault: AnyObject {
     func readSession() -> WhxinnaSession?
     func writeSession(_ session: WhxinnaSession) throws
     func clearSession()
+    /// 已下单、还没核实结果的充值。
+    func readRecharge(_ owner: String) throws -> RechargeOrder?
+    func writeRecharge(_ owner: String, _ order: RechargeOrder?) throws
     func readWater(_ owner: String) throws -> String?
     /// 只有当前内容等于 expected 才写入。
     func replaceWater(_ owner: String, expected: String?, next: String?) throws

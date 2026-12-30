@@ -38,6 +38,8 @@ import SwiftUI
     let learning: LearningAPI
     let account: WhxinnaAccount
     let isDemo: Bool
+    /// 没有时是 nil，相关入口不显示。
+    let alipay: AlipayGateway?
     private let portal: SchoolPortal
     let jar: WebCookieJar?
     private let store: LocalStore
@@ -45,11 +47,11 @@ import SwiftUI
     private var personal = PersonalSchedule()
     private var epoch = 0
 
-    init(transport: Transport, cookies: CookieJar, jar: WebCookieJar?, account: WhxinnaAccount, store: LocalStore, demo: Snapshot? = nil, now: Date? = nil) {
+    init(transport: Transport, cookies: CookieJar, jar: WebCookieJar?, account: WhxinnaAccount, store: LocalStore, alipay: AlipayGateway? = nil, demo: Snapshot? = nil, now: Date? = nil) {
         let saved = store.load(Snapshot.self, "school.json")
         learning = LearningAPI(transport: transport, cookies: cookies, device: Self.deviceId, renewal: SchoolRenewal(owner: (saved ?? demo)?.profile?.id))
         portal = SchoolPortal(transport: transport, cookies: cookies)
-        self.jar = jar; self.account = account; self.store = store
+        self.jar = jar; self.account = account; self.store = store; self.alipay = alipay
         isDemo = now != nil
         if let now { self.now = now }
         if let demo { apply(demo) }
@@ -62,7 +64,7 @@ import SwiftUI
     convenience init() {
         Keychain.wipeAfterReinstall()
         let jar = WebCookieJar()
-        self.init(transport: SchoolHTTP(), cookies: jar, jar: jar, account: WhxinnaAccount(api: WhxinnaAPI(), vault: KeychainVault()), store: .standard)
+        self.init(transport: SchoolHTTP(), cookies: jar, jar: jar, account: WhxinnaAccount(api: WhxinnaAPI(), vault: KeychainVault()), store: .standard, alipay: Alipay())
     }
 
     /// 签到接口要求的设备标识。随机生成，只用于这台手机。

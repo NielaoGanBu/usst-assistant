@@ -78,13 +78,30 @@ enum Demo {
         func readSession() -> WhxinnaSession? { session }
         func writeSession(_ session: WhxinnaSession) throws { self.session = session }
         func clearSession() { session = nil }
+        private var recharges: [String: RechargeOrder] = [:]
+        func readRecharge(_ owner: String) throws -> RechargeOrder? { recharges[owner] }
+        func writeRecharge(_ owner: String, _ order: RechargeOrder?) throws { recharges[owner] = order }
         func readWater(_ owner: String) throws -> String? { water[owner] }
         func replaceWater(_ owner: String, expected: String?, next: String?) throws { water[owner] = next }
+    }
+
+    /// 假的支付宝：不打开任何 App，等一会儿就当作用户确认了。
+    final class Alipay: AlipayGateway {
+        func authorize(_ info: String) async -> AlipayReply {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            return AlipayReply(status: "9000", result: "success=true&auth_code=demo&user_id=demo")
+        }
+        func pay(_ order: String) async -> AlipayReply {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            return AlipayReply(status: "9000")
+        }
     }
 
     /// 假的住理，按现在真实应答的写法：设备只有数字类型，价格来自本人账户，账单不写设备。能完整走一遍核对、开水、停水和结算。
     @MainActor final class Zhuli: @unchecked Sendable {
         private var status = ""
+        private var checks = 0
+        private var bound = false
         var offline = false
         struct Wire: WhxinnaTransport {
             let owner: Zhuli
@@ -97,6 +114,15 @@ enum Demo {
             if offline { throw URLError(.networkConnectionLost) }
             let body: String
             switch url.lastPathComponent {
+            case "auth_info": body = #""app_name=demo&sign=demo""#
+            case "login" where url.path.contains("oauth") && !bound: return (200, Data(#"{"result":false,"err_msg":"not_found","msg":"授权信息未找到"}"#.utf8))
+            case "login":
+                body = #"{"platform_token":"demo","user_info":{"id":"demo","staff_id":"demo","staff_groupid":"demo"},"project_info":{"server_addr":"https://demo.invalid","server_appid":"demo","project_id":"demo","projectname":"示例校区","session_secret":"demo"}}"#
+            case "auth_by_code", "auth_by_password": bound = true; body = "{}"
+            case "get_auth_code": body = "{}"
+            case "list_recharge_quota": body = #"[{"id":"a","quota":10,"gift":0},{"id":"b","quota":20,"gift":1},{"id":"c","quota":50,"gift":3},{"id":"d","quota":100,"gift":8}]"#
+            case "createorder": checks = 0; body = #"{"order_id":"demo","out_trade_no":"demo","order_content":"demo"}"#
+            case "get_order_by_out_trade_no": checks += 1; body = #"{"out_trade_no":"demo","trade_status":"\#(checks > 2 ? "TRADE_SUCCESS" : "WAIT_BUYER_PAY")"}"#
             case "get_staff_consumeing": body = status == "consuming" ? "[\(order)]" : "[]"
             case "query_pending_order": body = #"{"orders":[]}"#
             case "get_by_id", "collect_gprs_device_status", "refresh_device_status":
@@ -130,7 +156,7 @@ extension AppModel {
         let saved = Snapshot(profile: StudentProfile(id: 1, name: "林一凡"), official: Demo.schedule, grades: Demo.grades,
                              dorm: DormSnapshot(values: DormReadings(lightMoney: "25.60", lightPower: "41.20", acMoney: "58.30", acPower: "93.90"), checkedAt: Demo.now.addingTimeInterval(-7200)))
         let school = Demo.School()
-        return AppModel(transport: school, cookies: school, jar: nil, account: Demo.account(signedIn: wallet), store: LocalStore(nil), demo: empty ? nil : saved, now: Demo.now)
+        return AppModel(transport: school, cookies: school, jar: nil, account: Demo.account(signedIn: wallet), store: LocalStore(nil), alipay: Demo.Alipay(), demo: empty ? nil : saved, now: Demo.now)
     }
 }
 #endif

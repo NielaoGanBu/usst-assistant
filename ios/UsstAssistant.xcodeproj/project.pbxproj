@@ -6,9 +6,16 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A10000000000000000000014 /* AlipaySDK.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* AlipaySDK.xcframework */; };
+		A10000000000000000000015 /* AlipaySDK.bundle in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* AlipaySDK.bundle */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A10000000000000000000001 /* UsstAssistant.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = UsstAssistant.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000012 /* AlipaySDK.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = AlipaySDK.xcframework; sourceTree = "<group>"; };
+		A10000000000000000000013 /* AlipaySDK.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = AlipaySDK.bundle; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -24,6 +31,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000014 /* AlipaySDK.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -35,6 +43,7 @@
 			children = (
 				A10000000000000000000003 /* UsstAssistant */,
 				A10000000000000000000006 /* Support */,
+				A10000000000000000000016 /* AlipaySDK */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -45,6 +54,16 @@
 				A10000000000000000000002 /* Info.plist */,
 			);
 			path = Support;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000016 /* AlipaySDK */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000012 /* AlipaySDK.xcframework */,
+				A10000000000000000000013 /* AlipaySDK.bundle */,
+			);
+			name = AlipaySDK;
+			path = Vendor/AlipaySDK;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000007 /* Products */ = {
@@ -119,6 +138,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000015 /* AlipaySDK.bundle in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -187,6 +207,32 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 3.2.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lc++",
+					"-lz",
+					"-framework",
+					UIKit,
+					"-framework",
+					Foundation,
+					"-framework",
+					CFNetwork,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					QuartzCore,
+					"-framework",
+					CoreGraphics,
+					"-framework",
+					CoreMotion,
+					"-framework",
+					CoreTelephony,
+					"-framework",
+					CoreText,
+					"-framework",
+					WebKit,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = top.nyqking.usst;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -214,6 +260,32 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 3.2.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-lc++",
+					"-lz",
+					"-framework",
+					UIKit,
+					"-framework",
+					Foundation,
+					"-framework",
+					CFNetwork,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					QuartzCore,
+					"-framework",
+					CoreGraphics,
+					"-framework",
+					CoreMotion,
+					"-framework",
+					CoreTelephony,
+					"-framework",
+					CoreText,
+					"-framework",
+					WebKit,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = top.nyqking.usst;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

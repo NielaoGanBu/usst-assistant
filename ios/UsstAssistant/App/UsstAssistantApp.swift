@@ -4,7 +4,7 @@ import SwiftUI
     @StateObject private var model = UsstAssistantApp.makeModel()
 
     var body: some Scene {
-        WindowGroup { RootView().environmentObject(model).task { await model.start() } }
+        WindowGroup { RootView().environmentObject(model).task { await model.start() }.onOpenURL { model.alipay?.open($0) } }
     }
 
     @MainActor private static func makeModel() -> AppModel {

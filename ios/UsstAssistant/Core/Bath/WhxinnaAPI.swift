@@ -31,6 +31,7 @@ struct WhxinnaError: LocalizedError, Equatable {
         "/webapi/v1/consume/list_record_by_staffid", "/webapi/v1/staff/get_bill_detail_by_id",
         "/webapi/v1/staff/get_user_related_details", "/webapi/v1/staff/get_user_detail_by_id", "/webapi/v1/staff/query_pay_method",
         "/webapi/v1/staff/query_pending_order", "/webapi/v1/staff/wallet",
+        "/webapi/v1/recharge/list_recharge_quota", "/webapi/v1/recharge/get_order_by_out_trade_no",
     ]
 
     // MARK: 登录与项目
@@ -42,12 +43,48 @@ struct WhxinnaError: LocalizedError, Equatable {
             ("systemType", .string("android")), ("deviceModel", .string("iPhone")), ("systemVersion", .string("14")), ("deviceToken", .string("")),
             ("user_extends", .object([.init(key: "isAlipayAppExist", value: .bool(false))])),
         ])
+        return adopt(data, phone: phone)
+    }
+
+    private func adopt(_ data: RawJSON, phone: String = "") -> WhxinnaSession {
         let project = data["server_info"] ?? data["project_info"]
         let next = WhxinnaSession(token: data.text("platform_token", "token"),
                                   user: WhxinnaUser(data["user_info"].flatMap { $0.isObject ? $0 : nil } ?? data, phone: phone),
                                   project: project.flatMap { $0.isObject ? WhxinnaProject($0) : nil } ?? WhxinnaProject())
         session = next
         return next
+    }
+
+    // MARK: 支付宝授权登录
+
+    /// 住理服务器签名的授权参数，原样交给支付宝。
+    func alipayAuthInfo() async throws -> String {
+        let data = try await platform("/webapi/oauth/alipay/auth_info", [])
+        return data.content ?? data.text("auth_info", "info", "data")
+    }
+
+    private static let system = RawJSON.object([
+        .init(key: "appVersion", value: .string("3.11.46")), .init(key: "systemType", value: .string("android")),
+        .init(key: "systemVersion", value: .string("14")), .init(key: "deviceModel", value: .string("iPhone")), .init(key: "deviceToken", value: .string("")),
+    ])
+    private func grant(_ code: String) -> RawJSON {
+        .object([.init(key: "auth_code", value: .string(code)), .init(key: "oauth_type", value: .string("alipay_app")), .init(key: "sign_type", value: .string("RSA"))])
+    }
+
+    func login(alipay code: String) async throws -> WhxinnaSession {
+        adopt(try await platform("/webapi/oauth/login", [("systemInfo", Self.system), ("authInfo", grant(code)), ("app_version", .string("3.11.46"))]))
+    }
+
+    /// 首次用支付宝登录要绑定手机号，这里请求短信验证码。
+    func sendBindCode(phone: String, alipay code: String) async throws {
+        _ = try await platform("/webapi/oauth/get_auth_code", [("phone", .string(phone)), ("oauth_type", .string("alipay_app")), ("auth_code", .string(code))])
+    }
+
+    /// 用短信验证码绑定；没有验证码时用住理密码绑定。
+    func bind(phone: String, sms: String?, password: String, alipay code: String) async throws {
+        let user = [RawJSON.Field(key: "phone", value: .string(phone))] + (password.isBlank ? [] : [.init(key: "password", value: .string(password))])
+        _ = try await platform(sms == nil ? "/webapi/oauth/auth_by_password" : "/webapi/oauth/auth_by_code",
+                               [("systemInfo", Self.system), ("userInfo", .object(user)), ("authInfo", grant(code))] + (sms.map { [("code", .string($0))] } ?? []))
     }
 
     /// 返回图片内容：可能是 SVG 文字，也可能是 base64 图片。
@@ -74,6 +111,34 @@ struct WhxinnaError: LocalizedError, Equatable {
 
     func wallet() async throws -> RawJSON { try await project("/webapi/v1/staff/wallet", staffId("id")) }
     func related() async throws -> RawJSON { try await project("/webapi/v1/staff/get_user_related_details", staffId("id")) }
+
+    // MARK: 充值
+
+    func rechargeOffers() async throws -> [RechargeOffer] {
+        RechargeOffer.list(try await project("/webapi/v1/recharge/list_recharge_quota", []).list("rows", "list", "quotas"))
+    }
+
+    /// 指令：创建充值订单，只发送一次。没有返回订单号时是 nil；应答看不懂则抛错，由调用方当作结果未知。
+    func createRecharge(_ fen: Int, offer: String?) async throws -> RechargeCheckout? {
+        let user = session?.user
+        var record: [RawJSON.Field] = [
+            .init(key: "user_id", value: .string(user?.id ?? "")), .init(key: "recharge_value", value: .number(Recharge.yuan(fen))),
+            .init(key: "staff_id", value: .string(user?.effectiveStaffId ?? "")), .init(key: "isminiprogram", value: .string("False")),
+            .init(key: "trade_type", value: .string("APP")), .init(key: "recharge_method", value: .string("alipay")),
+            .init(key: "use_platform", value: .string("android")),
+        ]
+        if let offer { record.append(.init(key: "quota_id", value: .string(offer))) }
+        let data = try await project("/webapi/v1/recharge/createorder", [("rechargerecord", .object(record))])
+        let payload = data.text("order_content", "order_str", "pay_str")
+        guard data.isObject, !payload.isBlank else { throw UnconfirmedResponse() }
+        let trade = data.text("out_trade_no", "order_id", "id")
+        return trade.isBlank ? nil : RechargeCheckout(order: RechargeOrder(tradeNo: trade, fen: fen), payload: payload)
+    }
+
+    func rechargeStatus(_ trade: String) async throws -> RechargeStatus {
+        let data = try await project("/webapi/v1/recharge/get_order_by_out_trade_no", [("out_trade_no", .string(trade))] + staffId("staff_id"))
+        return RechargeStatus(tradeNo: data.text("out_trade_no"), status: data.text("trade_status", "status"), fen: data.fen("recharge_value_fen", "recharge_value", "money"))
+    }
 
     func payMethods(device: String = "") async throws -> [WhxinnaPayMethod] {
         let data = try await project("/webapi/v1/staff/query_pay_method", [("source", .number("1"))] + staffId("staff_id")

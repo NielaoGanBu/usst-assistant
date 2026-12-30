@@ -49,6 +49,13 @@ final class KeychainVault: WalletVault {
     func writeSession(_ session: WhxinnaSession) throws { try Keychain.write("zhuli.session", try JSONEncoder().encode(session)) }
     func clearSession() { try? Keychain.delete("zhuli.session") }
 
+    func readRecharge(_ owner: String) throws -> RechargeOrder? {
+        try Keychain.read("recharge.\(owner)").map { try JSONDecoder().decode(RechargeOrder.self, from: $0) }
+    }
+    func writeRecharge(_ owner: String, _ order: RechargeOrder?) throws {
+        if let order { try Keychain.write("recharge.\(owner)", try JSONEncoder().encode(order)) } else { try Keychain.delete("recharge.\(owner)") }
+    }
+
     func readWater(_ owner: String) throws -> String? {
         do {
             guard let data = try Keychain.read("water.\(owner)") else { return nil }

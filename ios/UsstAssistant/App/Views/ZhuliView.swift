@@ -21,6 +21,9 @@ private struct Wallet: View {
     @State private var balance: WalletBalance?
     @State private var problem = ""
     @State private var leaving = false
+    @State private var charging = false
+
+    private var watering: Bool { control.state.busy || control.state.use.map { !$0.terminal } == true }
 
     var body: some View {
         Page {
@@ -40,10 +43,16 @@ private struct Wallet: View {
             }
             .foregroundStyle(.white).padding(20).frame(maxWidth: .infinity, alignment: .leading).background(Ink.hero, in: RoundedRectangle(cornerRadius: Radius.hero, style: .continuous))
             Button { model.scanning = .water } label: { Label("扫码洗浴", systemImage: "qrcode.viewfinder") }.buttonStyle(FilledButton())
-            Text("扫码只核对设备和价格，确认后才会开水。充值请使用官方住理生活。").font(.footnote).foregroundStyle(Ink.muted)
+            if model.alipay != nil {
+                RechargeButton(control: account.recharge(connection), blocked: watering) { charging = true }
+            }
+            Text(model.alipay == nil ? "扫码只核对设备和价格，确认后才会开水。充值请使用官方住理生活。" : watering ? "用水订单结清后才能充值。" : "扫码只核对设备和价格，确认后才会开水。").font(.footnote).foregroundStyle(Ink.muted)
             Button("退出住理") { leaving = true }.buttonStyle(SoftButton(ink: Ink.signalText, fill: Ink.card)).padding(.top, 8)
         }
         .refreshable { await load() }
+        .navigationDestination(isPresented: $charging) {
+            if let alipay = model.alipay { RechargeView(control: account.recharge(connection), alipay: alipay, balance: balance?.availableFen) { await load() } }
+        }
         .task { await load() }
         .confirmationDialog("退出住理？", isPresented: $leaving, titleVisibility: .visible) { Button("退出", role: .destructive) { account.signOut() } } message: {
             Text(control.state.unresolved ? "还有用水订单没有结清，退出不会停水。请先结束用水。" : "学校账号和课表不受影响。")
@@ -58,9 +67,25 @@ private struct Wallet: View {
     }
 }
 
-/// 只支持手机号加住理密码登录。密码用完即弃，不保存。
+private struct RechargeButton: View {
+    @ObservedObject var control: RechargeController
+    let blocked: Bool
+    let open: () -> Void
+    var body: some View {
+        if control.state.unresolved {
+            Button(action: open) { Label("充值待核对", systemImage: "exclamationmark.circle") }.buttonStyle(SoftButton(ink: Ink.signalText, fill: Ink.signalSoft))
+        } else {
+            Button(action: open) { Label("余额充值", systemImage: "yensign.circle") }.buttonStyle(SoftButton()).disabled(blocked)
+        }
+    }
+}
+
+/// 支付宝授权，或手机号加住理密码登录。密码用完即弃，不保存。
 struct ZhuliSignIn: View {
     @ObservedObject var account: WhxinnaAccount
+    @EnvironmentObject private var model: AppModel
+    @State private var authorizing = false
+    @State private var authProblem = ""
     @State private var phone = ""
     @State private var password = ""
     @State private var captcha = ""
@@ -70,12 +95,33 @@ struct ZhuliSignIn: View {
     @FocusState private var focus: Int?
 
     var body: some View {
-        if case .chooseProject(let list) = account.login { projects(list) } else { form }
+        switch account.login {
+        case .chooseProject(let list): projects(list)
+        case .bindPhone: PhoneBinding(account: account)
+        default:
+            if let alipay = model.alipay { authorization(alipay) }
+            form
+        }
+    }
+
+    private func authorization(_ alipay: AlipayGateway) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("在支付宝里确认授权后自动登录住理。这一步只用于登录，不会扣款。").font(.subheadline).foregroundStyle(Ink.muted)
+            if !authProblem.isEmpty { Notice(text: authProblem) }
+            Button {
+                focus = nil
+                authorizing = true
+                authProblem = ""
+                Task { authProblem = await account.signIn(with: alipay) ?? ""; authorizing = false }
+            } label: { if authorizing { HStack { ProgressView().tint(.white); Text("等待支付宝授权…") } } else { Text("支付宝授权登录") } }
+                .buttonStyle(FilledButton()).disabled(authorizing || busy)
+        }
+        .card(18)
     }
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("使用住理生活的手机号和密码。不需要学校密码，也不需要支付宝支付密码。").font(.subheadline).foregroundStyle(Ink.muted)
+            Text(model.alipay == nil ? "使用住理生活的手机号和密码。不需要学校密码，也不需要支付宝支付密码。" : "也可以使用住理生活的手机号和密码。不需要学校密码，也不需要支付宝支付密码。").font(.subheadline).foregroundStyle(Ink.muted)
             Field(title: "住理手机号") { TextField("11 位手机号", text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber).focused($focus, equals: 0) }
             Field(title: "住理密码") { SecureField("在官方 App 里设置的密码", text: $password).textContentType(.password).focused($focus, equals: 1) }
             if let picture {
@@ -89,7 +135,7 @@ struct ZhuliSignIn: View {
             }
             if !problem.isEmpty { Notice(text: problem) }
             Button { Task { await signIn() } } label: { if busy { HStack { ProgressView().tint(.white); Text("正在登录…") } } else { Text("登录住理") } }
-                .buttonStyle(FilledButton()).disabled(busy || phone.isBlank || password.isBlank || (picture != nil && captcha.isBlank))
+                .buttonStyle(FilledButton()).disabled(busy || authorizing || phone.isBlank || password.isBlank || (picture != nil && captcha.isBlank))
             Text("还没有设置密码？请先在官方住理生活里设置，再回来登录。\n第三方学习项目，未获厂商授权。").font(.footnote).foregroundStyle(Ink.muted)
         }
         .card(18)
@@ -135,6 +181,52 @@ struct ZhuliSignIn: View {
             Button("退出住理") { account.signOut() }.buttonStyle(SoftButton())
         }
         .card(18)
+    }
+}
+
+/// 这个支付宝第一次登录住理时，绑定一个手机号。
+private struct PhoneBinding: View {
+    @ObservedObject var account: WhxinnaAccount
+    @State private var bySMS = true
+    @State private var phone = ""
+    @State private var code = ""
+    @State private var password = ""
+    @State private var problem = ""
+    @State private var busy = false
+    @State private var wait = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("绑定手机号").font(.title3.weight(.bold)).foregroundStyle(Ink.text)
+            Text("这个支付宝第一次登录住理，需要绑定手机号。用过住理的话，请填写原来的手机号。").font(.subheadline).foregroundStyle(Ink.muted)
+            Picker("验证方式", selection: $bySMS) { Text("短信验证码").tag(true); Text("住理密码").tag(false) }.pickerStyle(.segmented)
+            Field(title: "手机号") { TextField("11 位手机号", text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber) }
+            if bySMS {
+                Field(title: "短信验证码") {
+                    HStack {
+                        TextField("短信里的数字", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)
+                        Button(wait > 0 ? "\(wait) 秒后可重发" : "获取验证码") { run { let text = await account.sendBindCode(phone: phone); if text == nil { wait = 60 }; return text } }
+                            .font(.subheadline.weight(.semibold)).disabled(busy || wait > 0 || phone.isBlank).frame(minHeight: 44)
+                    }
+                }
+            }
+            Field(title: bySMS ? "设置住理密码（可不填）" : "住理密码") { SecureField(bySMS ? "以后可用手机号加密码登录" : "在官方 App 里设置的密码", text: $password).textContentType(bySMS ? .newPassword : .password) }
+            if !problem.isEmpty { Notice(text: problem) }
+            Button {
+                run { let text = await account.bindPhone(phone, sms: bySMS ? code : nil, password: password); if text == nil { password = "" }; return text }
+            } label: { if busy { HStack { ProgressView().tint(.white); Text("正在处理…") } } else { Text("绑定并登录") } }
+                .buttonStyle(FilledButton()).disabled(busy || phone.isBlank || (bySMS ? code.isBlank : password.isBlank))
+            Button("取消") { account.signOut() }.buttonStyle(SoftButton()).disabled(busy)
+        }
+        .card(18)
+        .onChange(of: bySMS) { _, _ in password = ""; problem = "" }
+        .task(id: wait) { if wait > 0 { try? await Task.sleep(nanoseconds: 1_000_000_000); if !Task.isCancelled { wait -= 1 } } }
+    }
+
+    private func run(_ work: @escaping () async -> String?) {
+        busy = true
+        problem = ""
+        Task { problem = await work() ?? ""; busy = false }
     }
 }
 

@@ -10,6 +10,9 @@ final class MemoryVault: WalletVault {
     func readSession() -> WhxinnaSession? { session }
     func writeSession(_ session: WhxinnaSession) throws { self.session = session }
     func clearSession() { session = nil }
+    var recharges: [String: RechargeOrder] = [:]
+    func readRecharge(_ owner: String) throws -> RechargeOrder? { if !persists { throw WaterStorageFailure() }; return recharges[owner] }
+    func writeRecharge(_ owner: String, _ order: RechargeOrder?) throws { if !persists { throw WaterStorageFailure() }; recharges[owner] = order }
     func readWater(_ owner: String) throws -> String? { water[owner] }
     func replaceWater(_ owner: String, expected: String?, next: String?) throws {
         guard persists, water[owner] == expected else { throw WaterStorageFailure() }
