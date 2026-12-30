@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.2.3 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.2.3/TronClass-Lite-3.2.3.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.3.0 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.3.0/TronClass-Lite-3.3.0.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -18,7 +18,7 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 2. 点「学校统一登录」，在校方页面完成认证。首次进入后同步课表，确认学期和课程与本人相符。学校可能要求二次验证。
 3. 有点名时，可从正在上课的课程卡或底栏上方的「去签到」进入。作业和课件都在「学习」页。点右上角头像进入个人中心。
 
-**从旧版升级**　同包名、同签名的畅课 Lite 正式版、上理助手旧正式版和 `3.2.3-preview.330` 均可直接升级至 v3.2.3（版本码 331），无需先卸载。早期独立 Beta 版（包名以 `.beta` 结尾）与正式版包名不同，可并存，数据和设备授权不自动迁移。切换前请先备份个人课表、待办和笔记，确认恢复成功再卸载旧版。
+**从旧版升级**　同包名、同签名的畅课 Lite 正式版、上理助手 v3.2.3（版本码 331）及更早正式版，以及 `3.2.3-preview.330` 均可直接升级至 v3.3.0（版本码 332），无需先卸载。早期独立 Beta 版（包名以 `.beta` 结尾）与正式版包名不同，可并存，数据和设备授权不自动迁移。切换前请先备份个人课表、待办和笔记，确认恢复成功再卸载旧版。
 
 **接收测试版**　安装含此功能的新版后，在「个人中心 → 关于上理助手」开启，默认关闭。开启后仍会检查正式版，也可选择安装更新的同包名测试版。测试版可能不稳定，建议先备份。关闭只停止接收测试版，不会降级或删除数据，等版本码更高的正式版发布后即可直接升级。自定义更新源只检查你填写的地址。
 

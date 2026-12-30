@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,9 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -56,13 +53,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -405,6 +402,7 @@ fun JellySegmentedControl(
     val colors = LocalKbColors.current
     val haptic = LocalHapticFeedback.current
     val count = options.size.coerceAtLeast(1)
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val pos = remember { Animatable(selectedIndex.toFloat()) }
 
     LaunchedEffect(selectedIndex) {
@@ -414,9 +412,6 @@ fun JellySegmentedControl(
         )
     }
 
-    val frac = abs(pos.value - pos.value.roundToInt())
-    val stretchX = 1f + sin(frac * Math.PI).toFloat() * 0.14f
-    val squishY = 1f - sin(frac * Math.PI).toFloat() * 0.08f
     val outerShape = RoundedCornerShape(14.dp)
     val innerShape = RoundedCornerShape(10.dp)
     val pad = 3.dp
@@ -432,7 +427,7 @@ fun JellySegmentedControl(
         else -> colors.text
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
@@ -441,18 +436,17 @@ fun JellySegmentedControl(
             .border(1.dp, colors.border, outerShape)
             .padding(pad),
     ) {
-        val itemW = maxWidth / count
-        val density = LocalDensity.current
-        val offsetPx = with(density) { (itemW * pos.value).toPx() }
-
         Box(
             modifier = Modifier
-                .offset { IntOffset(offsetPx.roundToInt(), 0) }
-                .width(itemW)
+                .fillMaxWidth(1f / count)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    scaleX = stretchX
-                    scaleY = squishY
+                    // 弹簧只移动、拉伸选中背景，文字和容器无需逐帧重组或重新布局。
+                    val position = pos.value
+                    val stretch = sin(abs(position - position.roundToInt()) * Math.PI).toFloat()
+                    translationX = size.width * position * direction
+                    scaleX = 1f + stretch * 0.14f
+                    scaleY = 1f - stretch * 0.08f
                 }
                 .shadow(
                     elevation = 4.dp,

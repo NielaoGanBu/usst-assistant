@@ -23,11 +23,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.shadow.DropShadowPainter
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.shadow.ShadowContext
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
@@ -56,19 +57,34 @@ fun Modifier.glassEdge(color: Color): Modifier =
 fun Modifier.segmentShadow(shape: Shape): Modifier =
     dropShadow(shape, Shadow(radius = 4.dp, offset = DpOffset(0.dp, 1.dp), color = Color(0x24101830)))
 
+private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+// 直接构造 DropShadowPainter 会在每次绘制时重新栅格化并模糊整个轮廓。
+// 缓存随弹层释放，窗口和内容尺寸变化时只保留当前这一张蒙版。
+private class SheetShadow(shape: Shape) {
+    private val cache = ShadowContext()
+    private val painter = cache.createDropShadowPainter(shape, Shadow(
+        radius = 40.dp, offset = DpOffset(0.dp, (-10).dp), color = Color(0x2E0A1428),
+    ))
+    private var maskSize = Size.Unspecified
+
+    fun painterFor(size: Size) = painter.also {
+        if (size != maskSize) {
+            cache.clearCache()
+            maskSize = size
+        }
+    }
+}
+
 /**
  * Material 3 在调用方的 modifier 之后才放置可拖动的 Surface。绘制时读同一帧的锚点位移，
  * 用实际可见高度驱动遮罩和阴影，避免 Hidden 首尾帧、拖动回弹时独立动画抢跑。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Modifier.sheetShadow(state: SheetState, shape: Shape, scrim: Color): Modifier {
+private fun Modifier.sheetShadow(state: SheetState, shape: Shape, scrim: Color, opaque: Boolean): Modifier {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val shadow = remember(shape) {
-        DropShadowPainter(shape, Shadow(
-            radius = 40.dp, offset = DpOffset(0.dp, (-10).dp), color = Color(0x2E0A1428),
-        ))
-    }
+    val shadow = remember(shape) { SheetShadow(shape) }
     return layout { measurable, constraints ->
         // 与 ModalBottomSheet 的 Hidden 锚点一致，包含宽屏限宽及输入法引起的可用空间变化。
         viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
@@ -82,7 +98,12 @@ private fun Modifier.sheetShadow(state: SheetState, shape: Shape, scrim: Color):
         val height = if (state.hasPartiallyExpandedState) viewport.height / 2f else size.height
         val progress = (visible / height).coerceIn(0f, 1f)
         drawRect(scrim, Offset((size.width - viewport.width) / 2f, 0f), viewport.toSize(), alpha = progress)
-        translate(top = top) { with(shadow) { draw(size, alpha = progress) } }
+        // 不透明、铺满宽度的标准面板只有上沿可见。保留顶角和足够的模糊边距，
+        // 让内部展开与键盘改变高度时仍可复用投影。宽屏两侧露出时保留完整轮廓。
+        val maskSize = if (opaque && shape == SheetShape && size.width == viewport.width.toFloat()) {
+            Size(size.width, minOf(size.height, 128.dp.toPx()))
+        } else size
+        translate(top = top) { with(shadow.painterFor(maskSize)) { draw(maskSize, alpha = progress) } }
     }
 }
 
@@ -93,7 +114,7 @@ fun CampusModalBottomSheet(
     containerColor: Color,
     contentColor: Color = contentColorFor(containerColor),
     scrimColor: Color = BottomSheetDefaults.ScrimColor,
-    shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    shape: Shape = SheetShape,
     properties: ModalBottomSheetProperties = ModalBottomSheetProperties(),
     skipPartiallyExpanded: Boolean = true,
     dragHandle: @Composable () -> Unit = { BottomSheetDefaults.DragHandle() },
@@ -122,7 +143,7 @@ fun CampusModalBottomSheet(
         }
     }
     ModalBottomSheet(
-        modifier = Modifier.sheetShadow(state, shape, scrimColor),
+        modifier = Modifier.sheetShadow(state, shape, scrimColor, containerColor.alpha == 1f),
         sheetState = state,
         sheetGesturesEnabled = !closing,
         onDismissRequest = ::finish,

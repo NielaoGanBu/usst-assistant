@@ -1,7 +1,7 @@
 package top.nyqking.kb.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -73,12 +73,12 @@ internal fun CourseDetailSheet(
     now: LocalDateTime,
     reminderSettings: ClassReminders.Settings,
     onOpenReminders: () -> Unit,
-    onSaveMark: (Schedule.Mark?) -> Unit,
+    onSaveMark: (Schedule.Mark?, onSaved: () -> Unit) -> Unit,
     onAddTask: () -> Unit,
     onOpenClassroomCourse: (() -> Unit)? = null,
     onOpenTempOverride: () -> Unit = {},
     onEditCustomCourse: (() -> Unit)? = null,
-    onSaveNote: (Schedule.CourseNote?) -> Unit = {},
+    onSaveNote: (Schedule.CourseNote?, onSaved: () -> Unit) -> Unit,
     onPickColor: (Int?) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -195,14 +195,8 @@ internal fun CourseDetailSheet(
                     onOpenReminders = onOpenReminders,
                     onStartEdit = { editingMust = true },
                     onCancelEdit = { editingMust = false },
-                    onClear = {
-                        onSaveMark(null)
-                        editingMust = false
-                    },
-                    onSave = { mark ->
-                        onSaveMark(mark)
-                        editingMust = false
-                    },
+                    onClear = { onSaveMark(null) { editingMust = false } },
+                    onSave = { mark -> onSaveMark(mark) { editingMust = false } },
                 )
             }
 
@@ -420,10 +414,7 @@ internal fun CourseDetailSheet(
                         note = currentNote,
                         editing = editingNote,
                         onToggleEdit = { editingNote = !editingNote },
-                        onSave = {
-                            onSaveNote(it)
-                            editingNote = false
-                        },
+                        onSave = { note -> onSaveNote(note) { editingNote = false } },
                     )
                 }
             }
@@ -558,15 +549,15 @@ private fun MustAttendSection(
         else -> 0
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(spring(dampingRatio = 0.72f, stiffness = 360f)),
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         AnimatedContent(
             targetState = modeKey,
             transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(initialScale = 0.97f, animationSpec = tween(180))) togetherWith fadeOut(tween(130))
+                // 只由 AnimatedContent 驱动高度，避免外层弹簧追逐逐帧变化的内部高度。
+                val enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.97f, animationSpec = tween(180))
+                (enter togetherWith fadeOut(tween(130))).using(SizeTransform { _, _ ->
+                    spring(dampingRatio = 0.72f, stiffness = 360f)
+                })
             },
             label = "mustSection",
         ) { mode ->

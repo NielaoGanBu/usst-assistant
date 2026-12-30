@@ -17,6 +17,7 @@ object ScheduleStore {
     class Saved internal constructor(internal val payload: JSONObject, calendar: SchoolCalendar) {
         val schedule = Schedule.parse(payload, calendar)
         val username: String = payload.optString("username")
+        internal val termKey = term(payload.optJSONObject("data"))
         val savedAt: Instant? = payload.optLong("savedAt").takeIf { it > 0 }?.let(Instant::ofEpochMilli)
             ?: runCatching { Instant.parse(payload.getJSONObject("data").getString("fetchedAt")) }.getOrNull()
     }
@@ -69,14 +70,15 @@ object ScheduleStore {
         return id.isNotBlank() && !data.isNull("scheduleId") && id == previous.optString("scheduleId")
     }
 
+    private fun term(obj: JSONObject?): String? {
+        val t = obj?.optJSONObject("term") ?: return null
+        val year = t.optString("xnm").takeIf { it.matches(Regex("20[0-9]{2}")) } ?: return null
+        val raw = if (!obj.isNull("rawTermCode")) obj.optString("rawTermCode") else ""
+        if (raw.isNotBlank()) return "$year-raw:$raw"
+        return t.optString("xqm").takeIf { it in listOf("3", "12", "16") }?.let { "$year-$it" }
+    }
+
     internal fun merge(old: JSONObject?, data: JSONObject, username: String): JSONObject {
-        fun term(obj: JSONObject?): String? {
-            val t = obj?.optJSONObject("term") ?: return null
-            val year = t.optString("xnm").takeIf { it.matches(Regex("20[0-9]{2}")) } ?: return null
-            val raw = if (!obj.isNull("rawTermCode")) obj.optString("rawTermCode") else ""
-            if (raw.isNotBlank()) return "$year-raw:$raw"
-            return t.optString("xqm").takeIf { it in listOf("3", "12", "16") }?.let { "$year-$it" }
-        }
         val key = term(data) ?: throw ScheduleApi.Rejected("学期信息异常，已保留原课表")
         val courses = data.optJSONArray("courses") ?: throw ScheduleApi.Rejected("课表格式异常")
         if (courses.length() == 0 && (old != null || username.startsWith("@")))
@@ -109,9 +111,20 @@ object ScheduleStore {
     @Synchronized
     fun restoreRaw(ctx: Context, payload: JSONObject): Saved = write(ctx, JSONObject(payload.toString()))
 
-    @Synchronized
-    fun mark(ctx: Context, course: Schedule.Course, week: Int, value: Schedule.Mark?): Saved {
+    // 与写入共用同一把锁。异步编辑可合并同一课表的其他本地改动，不能写进新账号或新学期。
+    private fun readForEdit(ctx: Context, expected: Saved?): Saved {
         val previous = checkNotNull(read(ctx))
+        if (expected != null) {
+            check(previous.savedAt == expected.savedAt && previous.termKey == expected.termKey &&
+                previous.schedule.dateOf(1, 1) == expected.schedule.dateOf(1, 1) &&
+                sameProfile(previous.payload, expected.payload.getJSONObject("data"), expected.username))
+        }
+        return previous
+    }
+
+    @Synchronized
+    fun mark(ctx: Context, course: Schedule.Course, week: Int, value: Schedule.Mark?, expected: Saved? = null): Saved {
+        val previous = readForEdit(ctx, expected)
         val current = previous.schedule.markFor(course, week)
         val payload = previous.payload
         val must = payload.optJSONObject("must") ?: JSONObject()
@@ -251,8 +264,8 @@ object ScheduleStore {
 
     /** 保存单门课的轻档案（考核比例、群号/邀请码、个人备忘） */
     @Synchronized
-    fun saveNote(ctx: Context, courseName: String, note: Schedule.CourseNote?): Saved {
-        val previous = checkNotNull(read(ctx))
+    fun saveNote(ctx: Context, courseName: String, note: Schedule.CourseNote?, expected: Saved? = null): Saved {
+        val previous = readForEdit(ctx, expected)
         val payload = previous.payload
         val notes = payload.optJSONObject("notes") ?: JSONObject()
         if (note == null || note.isEmpty) {

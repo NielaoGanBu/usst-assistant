@@ -153,6 +153,27 @@ class UpdateChannelTest {
         assertEquals("3.2.3", info(check(false, 330, name(330), git)).versionName)
     }
 
+    @Test fun stableRelease332UpgradesThePriorReleaseAndReservedPreviewExactlyOnce() {
+        val url = "https://github.com/$repo/releases/download/v3.3.0/TronClass-Lite-3.3.0.apk"
+        responses[stableUrl] = """
+            {"versionCode":332,"versionName":"3.3.0","downloadUrl":"$url","sha256":"$hash","force":false}
+        """.trimIndent()
+        responses[list + 1] = "[${entry(330)}]"
+        for (enabled in listOf(false, true)) {
+            for ((code, version) in listOf(331 to "3.2.3", 330 to name(330))) {
+                val update = info(check(enabled, code, version))
+                assertEquals(332, update.versionCode)
+                assertEquals("3.3.0", update.versionName)
+                assertEquals(url, update.downloadUrl)
+                assertFalse(update.prerelease)
+                assertFalse(update.force)
+                UpdatePolicy.checkIdentity(update, UpdateChannel.PACKAGE, code.toLong(), setOf("release"),
+                    UpdateChannel.PACKAGE, 332L, "3.3.0", setOf("release"))
+            }
+            assertTrue(check(enabled, 332, "3.3.0") is UpdateCheckResult.UpToDate)
+        }
+    }
+
     @Test fun missingPreviewAndPartialFailuresKeepValidUpdatesWithoutFalseAllClear() {
         responses[stableUrl] = stable(330)
         assertEquals(330, info(check()).versionCode)

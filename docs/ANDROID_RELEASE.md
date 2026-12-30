@@ -8,7 +8,7 @@
 
 **默认勾选 `sign_only=true`**。只运行校验和受保护的签名任务，跳过有写权限的发布任务。不创建标签、草稿或 Release，不上传更新清单，不改变 Latest。测试人员需要手动安装。部署后请确认运行页面显示这个开关，旧版工作流会直接发布。
 
-1. 在评审后的 `main` 核对 `app/build.gradle.kts` 的 `3.2.3 / 330` 与 `scripts/github_release.py` 中预留的 `SIGN_ONLY_PREVIEW = "3.2.3-preview.330"`。保留原有 `android-release` 环境、审批、主分支限制、正式签名和仓库变量。每轮分发新内容前，在代码评审中同时提高版本码并更新预留值。只签名没有公开标签，后续公开版必须严格超过此预留码，不能删除或回调预留值。
+1. 以下以历史版本 `3.2.3 / 330` 为例。在评审后的 `main` 核对 `app/build.gradle.kts` 的版本与 `scripts/github_release.py` 中的预留值，如 `SIGN_ONLY_PREVIEW = "3.2.3-preview.330"`。保留原有 `android-release` 环境、审批、主分支限制、正式签名和仓库变量。每轮只签名分发新内容前，在代码评审中同时提高版本码并更新预留值。只签名没有公开标签，后续公开版必须严格超过此预留码，不能删除或回调预留值。
 2. [仓库公开](https://github.com/NielaoGanBu/usst-assistant)，[登录并能读取仓库的用户可以下载 Actions artifact](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)。环境审批和保留期限均无法限制下载者。因此在 `android-release` 环境另设 `SIGN_ONLY_PASSPHRASE`，使用密码管理器独立生成的 32 随机字节，编码为 64 位小写十六进制。每轮更换并仅通过安全渠道交给指定接收人。禁止复用签名凭证、在运行输入或日志里填写口令。缺失或格式不符时会在签名前停止。
 3. Actions → **Publish signed Lite APK** → **Run workflow**，选择 `main`，填写 `version=3.2.3-preview.330` 和可公开的简短说明，保持 `sign_only` 勾选。审批前核对提交 SHA。脚本会核对原始证书、签名、ABI、版本、包名和配置摘要，使用 GnuPG 对称加密后解密复核 SHA-256，只上传 `app-release.apk.gpg`，保留 1 天。运行记录、版本、文件名和密文可以被仓库读者看到。过期不会撤销已下载的副本。
 4. 从成功运行的 `encrypted-lite-版本号-运行号-尝试号` 下载并解压，在受信设备执行以下命令。通过 GnuPG 的交互提示输入口令。核对明文 SHA-256 与工作流 Verify 步骤输出一致，v2、v3 均通过，唯一签名证书的 SHA-256 与 `scripts/verify_release.py` 中的 `CERT` 一致。确认 `top.nyqking.tronclasslite`、`3.2.3-preview.330`、`330`、`arm64-v8a`，再在同签名正式版 3.2.2 / 329 上覆盖安装。不要卸载原应用或强制降级。
@@ -22,14 +22,15 @@ aapt2 dump badging app-release.apk
 
 ## 公开发布正式版与同包名测试版
 
-工作流的 `version` 输入决定发布通道。两条路径都用 `:app:assembleRelease`、包名 `top.nyqking.tronclasslite` 和同一个受保护的正式签名。独立的 `:app:assembleBeta` 仍使用 `.beta` 包名，不能拿它代替同包名测试版。源码中的 `versionName` 始终写成三段数字。以下版本仅为示例。
+工作流的 `version` 输入决定发布通道。两条路径都用 `:app:assembleRelease`、包名 `top.nyqking.tronclasslite` 和同一个受保护的正式签名。独立的 `:app:assembleBeta` 仍使用 `.beta` 包名，不能拿它代替同包名测试版。源码中的 `versionName` 始终写成三段数字。表中 333 和 334 仅为后续流程示例。
 
 |顺序|源码 versionName|源码 versionCode|工作流 version|发布结果|
 |---|---|---|---|---|
 |仅签名测试|3.2.3|330|3.2.3-preview.330|加密构件，跳过发布|
-|后续正式版示例|3.2.3|331|3.2.3|Latest，含 latest.json|
-|公开测试示例|3.2.4|332|3.2.4-preview.332|Prerelease，含 preview.json|
-|转正式版示例|3.2.4|333|3.2.4|Latest，含 latest.json|
+|上次正式版|3.2.3|331|3.2.3|Latest，含 latest.json|
+|本次正式版|3.3.0|332|3.3.0|Latest，含 latest.json|
+|后续公开测试示例|3.3.1|333|3.3.1-preview.333|Prerelease，含 preview.json|
+|转正式版示例|3.3.1|334|3.3.1|Latest，含 latest.json|
 
 每次都要先把更高的版本码评审合入主分支。测试版的后缀等于该次源码的版本码，签名时通过 `-PliteReleaseName` 仅为 release 变体加后缀。脚本检查所有分页标签、草稿和已发布版本。每个 `vX.Y.Z-preview.CODE` 保留的版本码也必须被下一版严格超过，失败留下的标签同样占号。目标版本必须高于上次正式版，且不得低于任一同包名测试系列的目标版本。测试版不得耗尽 Android 版本码上限。独立包早期的 `-beta.N` 标签不参与这个序列。
 

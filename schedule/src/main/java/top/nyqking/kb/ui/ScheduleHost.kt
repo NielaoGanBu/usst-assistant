@@ -68,7 +68,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.nyqking.kb.Agenda
 import top.nyqking.kb.AgendaItem
@@ -228,7 +231,10 @@ fun ScheduleHost(
         if (enabled && ready && appearance.themeMode != globalMode) onUpdateAppearance(appearance)
     }
     var chosenWeek by rememberSaveable { mutableStateOf<Int?>(null) }
-    var detailSelection by remember { mutableStateOf<CourseSelection?>(null) }
+    var detailSelection by remember(saved?.username, saved?.termKey, saved?.schedule?.scheduleId) {
+        mutableStateOf<CourseSelection?>(null)
+    }
+    val detailWrites = remember { Mutex() }
     var showReminderSheet by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var loggingOut by remember { mutableStateOf(false) }
@@ -302,9 +308,11 @@ fun ScheduleHost(
         val changed = withContext(Dispatchers.IO) { runCatching { SchoolCalendar.refresh(appContext) }.getOrDefault(false) }
         if (changed && saved?.username == account) {
             // 始终取最新的本机课表，以免联网期间的编辑或退出登录被旧快照覆盖。
-            val before = saved
-            val fresh = withContext(Dispatchers.IO) { ScheduleStore.read(appContext) }
-            if (saved === before && fresh?.username == account) saved = fresh
+            detailWrites.withLock {
+                val before = saved
+                val fresh = withContext(Dispatchers.IO) { ScheduleStore.read(appContext) }
+                if (saved === before && fresh?.username == account) saved = fresh
+            }
             afterDataChanged(appContext)
         }
     }
@@ -923,6 +931,34 @@ fun ScheduleHost(
                     val course = selection.originalCourse
                     val week = selection.week
                     val openCourse = classroomCourse(course)
+                    // 宿主持有保存任务，关闭详情不丢失已经确认的编辑。连续保存按点击顺序落盘。
+                    fun saveDetail(
+                        error: String,
+                        refreshReminders: Boolean,
+                        write: () -> ScheduleStore.Saved,
+                        onSaved: () -> Unit,
+                    ) {
+                        scope.launch {
+                            detailWrites.withLock {
+                                val before = saved ?: return@withLock
+                                if (loggingOut || before.username != currentSaved.username ||
+                                    before.savedAt != currentSaved.savedAt) return@withLock
+                                // 一旦写入开始，即使页面销毁也要完成对应的提醒和日历刷新。
+                                // 编辑器回调只交给仍在显示同一份课表的宿主。
+                                withContext(NonCancellable) {
+                                    val updated = withContext(Dispatchers.IO) { runCatching(write).getOrNull() }
+                                    if (scope.isActive && saved === before && !loggingOut) {
+                                        if (updated == null) onShowToast(error)
+                                        else {
+                                            saved = updated
+                                            onSaved()
+                                        }
+                                    }
+                                    if (updated != null && refreshReminders && !loggingOut) afterDataChanged(appContext)
+                                }
+                            }
+                        }
+                    }
                     CourseDetailSheet(
                         schedule = schedule,
                         selection = selection,
@@ -935,16 +971,10 @@ fun ScheduleHost(
                                 showReminderSheet = true
                             }
                         },
-                        onSaveMark = { mark ->
-                            val updated = runCatching {
-                                ScheduleStore.mark(appContext, course, week, mark)
-                            }.getOrNull()
-                            if (updated == null) {
-                                onShowToast("没能保存标记，请重试。")
-                            } else {
-                                saved = updated
-                                scope.launch { afterDataChanged(appContext) }
-                            }
+                        onSaveMark = { mark, done ->
+                            saveDetail("没能保存标记，请重试。", refreshReminders = true, write = {
+                                ScheduleStore.mark(appContext, course, week, mark, currentSaved)
+                            }, onSaved = done)
                         },
                         onOpenClassroomCourse = openCourse?.let { open ->
                             {
@@ -969,10 +999,11 @@ fun ScheduleHost(
                         } else {
                             null
                         },
-                        onSaveNote = { note ->
-                            val updated = runCatching { ScheduleStore.saveNote(appContext, course.name, note) }.getOrNull()
-                            if (updated != null) {
-                                saved = updated
+                        onSaveNote = { note, done ->
+                            saveDetail("没能保存课程档案，请重试。", refreshReminders = false, write = {
+                                ScheduleStore.saveNote(appContext, course.name, note, currentSaved)
+                            }) {
+                                done()
                                 onShowToast(if (note == null) "已清空课程档案" else "已保存课程档案")
                             }
                         },
