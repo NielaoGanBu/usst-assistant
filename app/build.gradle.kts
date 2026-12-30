@@ -38,7 +38,7 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 330
+        versionCode = 331
         versionName = "3.2.3"
         buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 

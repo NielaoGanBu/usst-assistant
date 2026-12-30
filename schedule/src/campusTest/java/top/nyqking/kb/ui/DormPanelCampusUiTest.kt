@@ -2,6 +2,9 @@ package top.nyqking.kb.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.View
+import android.view.autofill.AutofillManager
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -77,14 +80,17 @@ class DormPanelCampusUiTest {
             assertNull(body)
             calls.incrementAndGet()
             if (url == UsstPortal.Service.DORM.entry) return UsstPortal.Response(302, "https://ids6.usst.edu.cn/authserver/login", "")
-            if (url == "https://ids6.usst.edu.cn/authserver/login") return UsstPortal.Response(200, null, """<input type="password">""")
+            if (url == "https://ids6.usst.edu.cn/authserver/login") {
+                if (reply == "cas-timeout") throw SocketTimeoutException()
+                return UsstPortal.Response(200, null, """<input type="password">""")
+            }
             if (url == "https://ssgl.usst.edu.cn/default.aspx?ticket=example") {
                 return UsstPortal.Response(200, null, "<html>模拟宿舍系统</html>")
             }
             assertEquals(UsstPortal.DORM_FEES, url)
             val json = when (reply) {
                 "timeout" -> throw SocketTimeoutException()
-                "anonymous" -> """{"Success":true,"Status":999,"Data":null}"""
+                "anonymous", "cas-timeout" -> """{"Success":true,"Status":999,"Data":null}"""
                 "wrong" -> """{"Success":true,"Status":200,"Data":{"StudentId":"1","SurplusZMMoney":"765.43 元"}}"""
                 "empty" -> """{"Success":true,"Status":"200","Data":{"StudentId":"$student"}}"""
                 "partial" -> """{"Success":true,"Status":"200","Data":{"StudentId":"$student","SurplusZM":0,"SurplusKTMoney":"0.00 元"}}"""
@@ -230,6 +236,21 @@ class DormPanelCampusUiTest {
         assertEquals(0, context.getSharedPreferences("dorm_device_leaf", 0).all.size)
     }
 
+    @Test fun unreachableCasOffersRetryWithoutPairingOrPromptingForCredentials() {
+        var prompts = 0
+        reply = "cas-timeout"
+        render(onPair = { prompts++ })
+        ui.onNodeWithText("查询余额").performClick()
+        await("无法连接校方认证站")
+        ui.onNodeWithText("学校认证").assertDoesNotExist()
+        assertEquals(0, prompts)
+        assertEquals(3, calls.get())
+        reply = "ok"
+        ui.onNodeWithText("重试").performClick()
+        await("更新于 ")
+        assertEquals(4, calls.get())
+    }
+
     @Test fun completedPairingResumesTheUsersReadOnlyOnce() {
         val endpoint = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
         val network = DormNetwork.Automatic(endpoint, checkNotNull(profile))
@@ -265,6 +286,79 @@ class DormPanelCampusUiTest {
         ui.onNodeWithText("36.50 元").assertIsDisplayed()
     }
 
+    @Test fun expiredSessionShowsTheExactLastUpdateAndOnlyProbesOnceOnReturn() {
+        render()
+        ui.onNodeWithText("查询余额").performClick()
+        await("更新于 ")
+        val stamp = ui.onNodeWithText("更新于 ", substring = true).fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text.removePrefix("更新于 ")
+        check(stamp.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")))
+        reply = "anonymous"
+        ui.onNodeWithText("刷新电费").performClick()
+        await("宿舍登录已失效")
+        assertEquals(4, calls.get())
+        repeat(2) {
+            ui.runOnIdle { foreground = false }
+            ui.waitForIdle()
+            ui.runOnIdle { foreground = true }
+            await("宿舍登录已失效")
+        }
+        assertEquals(5, calls.get())
+        ui.onNodeWithText("上次读数 · 本机缓存 · $stamp").assertIsDisplayed()
+        ui.onNodeWithText("36.50 元").assertIsDisplayed()
+        ui.onNodeWithText("学校统一身份认证").assertDoesNotExist()
+    }
+
+    @Test fun autofillRequiresConsentAvailableServiceAndCommittedSchoolLoginAndIsRevocable() {
+        reply = "anonymous"
+        render()
+        ui.onNodeWithText("查询余额").performClick()
+        await("宿舍登录已失效")
+        ui.onNodeWithText("学校认证").performClick()
+        ui.onNodeWithText("学校统一身份认证").assertIsDisplayed()
+        val page = authenticationPage()
+        val login = UsstPortal.DORM_LOGIN
+        val blocked = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        ui.runOnIdle {
+            val manager = shadowOf(checkNotNull(page.context.getSystemService(AutofillManager::class.java)))
+            manager.setAutofillSupported(true)
+            manager.setEnabled(true)
+            page.webViewClient.onPageCommitVisible(page, login)
+            assertEquals(blocked, page.importantForAutofill)
+            assertEquals(false, CookieManager.getInstance().acceptThirdPartyCookies(page))
+            assertEquals(true, CampusSession.setSchoolAutofill(context, profile, true))
+            val course = SchoolLoginWebView(page.context)
+            try {
+                course.loadUrl(login)
+                course.schoolPageCommitted(login)
+                assertEquals(blocked, course.importantForAutofill)
+            } finally {
+                course.destroy()
+            }
+            manager.setEnabled(false)
+            page.webViewClient.onPageFinished(page, login)
+            assertEquals(blocked, page.importantForAutofill)
+            manager.setEnabled(true)
+            page.webViewClient.onPageCommitVisible(page, login)
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_YES, page.importantForAutofill)
+            page.webViewClient.doUpdateVisitedHistory(page, "https://ids6.usst.edu.cn/authserver/logout", false)
+            assertEquals(blocked, page.importantForAutofill)
+            page.webViewClient.onPageStarted(page, login, null)
+            (page as SchoolLoginWebView).blockSchoolAutofill(failed = true)
+            page.webViewClient.onPageFinished(page, login)
+            assertEquals(blocked, page.importantForAutofill)
+            page.webViewClient.onPageStarted(page, login, null)
+            page.webViewClient.onPageFinished(page, login)
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_YES, page.importantForAutofill)
+            CampusSession.setSchoolAutofill(context, profile, false)
+        }
+        ui.runOnIdle {
+            assertEquals(blocked, page.importantForAutofill)
+            page.webViewClient.onPageFinished(page, login)
+            assertEquals(blocked, page.importantForAutofill)
+        }
+    }
+
     @Test fun anonymousResponseOffersVisibleSchoolPageNoAutomaticPopupAndCancelIsLocal() {
         reply = "anonymous"
         render()
@@ -275,7 +369,7 @@ class DormPanelCampusUiTest {
         ui.onNodeWithText("学校认证").performClick()
         ui.onNodeWithText("学校统一身份认证").assertIsDisplayed()
         val page = authenticationPage()
-        assertEquals(UsstPortal.Service.DORM.entry, shadowOf(page).lastLoadedUrl)
+        assertEquals(UsstPortal.DORM_LOGIN, shadowOf(page).lastLoadedUrl)
         ui.onNodeWithText("取消").performClick()
         ui.onNodeWithText("学校认证").assertIsDisplayed()
         assertEquals(3, calls.get())
@@ -322,6 +416,17 @@ class DormPanelCampusUiTest {
         ui.onNodeWithText("765.43 元").assertDoesNotExist()
         ui.onNodeWithText("36.50 元").assertDoesNotExist()
         capture("dorm-mismatch")
+        ui.runOnIdle { offline = true }
+        ui.onNodeWithText("36.50 元").assertDoesNotExist()
+        ui.runOnIdle { offline = false }
+        ui.onNodeWithText("36.50 元").assertDoesNotExist()
+        ui.onNodeWithText("学校认证").performClick()
+        ui.onNodeWithText("学校统一身份认证").assertIsDisplayed()
+        reply = "ok"
+        ui.onNodeWithText("我已登录").performClick()
+        await("更新于 ")
+        ui.onNodeWithText("36.50 元").assertIsDisplayed()
+        assertEquals(3, calls.get())
     }
 
     @Test fun isolatedCasGoesDirectAndConsumesDormCallbackWithoutLoadingItInWebView() {
@@ -335,16 +440,26 @@ class DormPanelCampusUiTest {
         ui.onNodeWithText("我已登录").assertDoesNotExist()
         val page = authenticationPage()
         assertEquals(UsstPortal.DORM_LOGIN, shadowOf(page).lastLoadedUrl)
-        val destination = object : WebResourceRequest {
+        fun destination(method: String) = object : WebResourceRequest {
             override fun getUrl(): Uri = Uri.parse("https://ssgl.usst.edu.cn/default.aspx?ticket=example")
             override fun isForMainFrame() = true
             override fun isRedirect() = true
             override fun hasGesture() = false
-            override fun getMethod() = "GET"
+            override fun getMethod() = method
             override fun getRequestHeaders() = emptyMap<String, String>()
         }
+        ui.runOnIdle {
+            val posted = destination("POST")
+            assertEquals(true, page.webViewClient.shouldOverrideUrlLoading(page, posted))
+            page.webViewClient.onPageStarted(page, posted.url.toString(), null)
+        }
+        ui.onNodeWithText("校方回调格式已变化，请重试").assertIsDisplayed()
+        assertEquals(3, calls.get())
+        ui.onNodeWithText("重试").performClick()
         reply = "ok"
         ui.runOnIdle {
+            page.webViewClient.onPageStarted(page, UsstPortal.DORM_LOGIN, null)
+            val destination = destination("GET")
             assertEquals(true, page.webViewClient.shouldOverrideUrlLoading(page, destination))
             assertEquals(true, page.webViewClient.shouldOverrideUrlLoading(page, destination))
             assertEquals(UsstPortal.DORM_LOGIN, shadowOf(page).lastLoadedUrl)

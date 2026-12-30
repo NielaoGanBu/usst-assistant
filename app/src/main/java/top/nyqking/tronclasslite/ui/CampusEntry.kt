@@ -19,9 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -159,7 +157,7 @@ private object CalendarScrollBoundary : NestedScrollConnection {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SchoolPage(tab: LiteTab, app: AppState, campus: SchedulePages, browse: HomeBrowseState,
-    offline: Boolean, showCall: Boolean, unread: Int, modifier: Modifier, onSignIn: (LiteTab) -> Unit) {
+    offline: Boolean, bottom: Dp, unread: Int, modifier: Modifier, onSignIn: (LiteTab) -> Unit) {
     val p = LocalLiteColors.current
     val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val compact = width < 360.dp
@@ -235,7 +233,7 @@ internal fun SchoolPage(tab: LiteTab, app: AppState, campus: SchedulePages, brow
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 560.dp).fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.widthIn(max = 560.dp).fillMaxSize().statusBarsPadding().imePadding()) {
             Column(modifier.padding(start = if (compact) 14.dp else 20.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = if (tab == LiteTab.Schedule) 8.dp else 0.dp)
@@ -254,7 +252,6 @@ internal fun SchoolPage(tab: LiteTab, app: AppState, campus: SchedulePages, brow
                     fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = if (error == null) Modifier else Modifier.springClickable { refresh() }.heightIn(min = 48.dp))
             }
-            val bottom = if (campus.editing) 0.dp else if (showCall) (if (large) 166.dp else 146.dp) else 84.dp
             when {
                 study && offline -> Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = bottom),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -264,24 +261,15 @@ internal fun SchoolPage(tab: LiteTab, app: AppState, campus: SchedulePages, brow
                 study -> CoursesScreen(app, browse, campus, bottom)
                 else -> PullToRefreshBox(
                     isRefreshing = busy, onRefresh = ::refresh,
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = bottom)
-                        .then(if (calendar) Modifier.nestedScroll(CalendarScrollBoundary) else Modifier)
-                        .then(if (tab == LiteTab.Schedule) Modifier else Modifier.drawWithContent {
-                            drawContent()
-                            val start = (size.height - 30.dp.toPx()).coerceAtLeast(0f)
-                            if (size.height > start) drawRect(
-                                Brush.verticalGradient(listOf(p.canvas.copy(alpha = 0f), p.canvas), start, size.height),
-                                topLeft = androidx.compose.ui.geometry.Offset(0f, start),
-                                size = androidx.compose.ui.geometry.Size(size.width, size.height - start),
-                            )
-                        }),
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                        .then(if (calendar) Modifier.nestedScroll(CalendarScrollBoundary) else Modifier),
                 ) {
-                    if (tab == LiteTab.Tools) campus.tools { onSignIn(LiteTab.Tools) }
+                    if (tab == LiteTab.Tools) campus.tools(bottom) { onSignIn(LiteTab.Tools) }
                     else {
                         val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         CalendarTransition(week = tab == LiteTab.Schedule) {
                             states.SaveableStateProvider(tab.name) {
-                                if (tab == LiteTab.Schedule) campus.week() else campus.today()
+                                if (tab == LiteTab.Schedule) campus.week(bottom) else campus.today(bottom)
                             }
                         }
                     }

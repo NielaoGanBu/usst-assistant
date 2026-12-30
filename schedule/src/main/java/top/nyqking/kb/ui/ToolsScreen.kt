@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.ZonedDateTime
@@ -57,6 +58,7 @@ fun ToolsScreen(
     onOpenCompare: () -> Unit,
     onOpenShare: () -> Unit,
     onOpenHolidays: () -> Unit,
+    bottom: Dp = 0.dp,
     selection: @Composable () -> Unit = {},
 ) {
     val schoolDate = now.schoolTime().toLocalDate()
@@ -79,7 +81,7 @@ fun ToolsScreen(
     val canvas = LocalKbColors.current.bg
     ElasticOverscrollBox(Modifier.fillMaxSize(), pullToRefresh = true) {
         Column(
-            Modifier.fillMaxSize().drawWithContent {
+            Modifier.scrollBehindControls(bottom).fillMaxSize().drawWithContent {
                 drawContent()
                 if (scroll.value > 0) {
                     val fade = 20.dp.toPx().coerceAtMost(size.height)
@@ -88,7 +90,7 @@ fun ToolsScreen(
                         size = Size(size.width, fade),
                     )
                 }
-            }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 46.dp),
+            }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = bottom + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ElasticCard(index = 0, totalCount = 3) { dormCard() }

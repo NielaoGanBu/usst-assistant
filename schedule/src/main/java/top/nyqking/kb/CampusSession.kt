@@ -1,6 +1,7 @@
 package top.nyqking.kb
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.webkit.CookieManager
 import androidx.core.content.edit
 import java.util.concurrent.atomic.AtomicLong
@@ -27,6 +28,8 @@ object CampusSession {
     private const val DORM_OWNER = "verified_dorm_owner"
     private val STALE = java.time.Duration.ofHours(12)
     private const val DORM_READING = "last_dorm_reading"
+    private const val DORM_MISMATCH = "dorm_identity_mismatch"
+    private const val AUTOFILL_OWNER = "school_autofill_owner"
     @Volatile private var activeProfile: String? = null
     // In-memory only. Never take a name from an imported schedule, wallet, or previous session.
     internal class VerifiedName(val profile: String, val student: String, val name: String)
@@ -46,6 +49,36 @@ object CampusSession {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun hasVerifiedSession(context: Context) = prefs(context).getBoolean(HAS_SESSION, false)
+
+    // Store only the existing site + account hash. A temporary expiry can retain consent
+    // for reauthentication, but a switch, site change or explicit logout revokes it.
+    private fun schoolProfile(context: Context): String? {
+        val store = prefs(context)
+        return if (store.getBoolean(HAS_SESSION, false)) activeProfile ?: store.getString(PROFILE, null) else null
+    }
+
+    fun canManageSchoolAutofill(context: Context, profile: String?): Boolean =
+        !profile.isNullOrBlank() && profile == schoolProfile(context)
+
+    fun schoolAutofillEnabled(context: Context, profile: String? = schoolProfile(context)): Boolean =
+        canManageSchoolAutofill(context, profile) && profile == prefs(context).getString(AUTOFILL_OWNER, null)
+
+    fun observeSchoolAutofill(context: Context, changed: () -> Unit): () -> Unit {
+        val store = prefs(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == AUTOFILL_OWNER || key == HAS_SESSION || key == PROFILE || key == null) changed()
+        }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        return { store.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    @Synchronized
+    fun setSchoolAutofill(context: Context, profile: String?, enabled: Boolean): Boolean {
+        val store = prefs(context)
+        if (!canManageSchoolAutofill(context, profile)) return false
+        store.edit { if (enabled) putString(AUTOFILL_OWNER, profile) else remove(AUTOFILL_OWNER) }
+        return schoolAutofillEnabled(context, profile)
+    }
 
     fun acceptsProfile(context: Context, key: String): Boolean =
         prefs(context).getString(PROFILE, null)?.let { it == key || !ScheduleStore.hasSnapshot(context) } ?: true
@@ -71,7 +104,9 @@ object CampusSession {
         DormNetworkStore.clear(context)
         ZhuliWallet.clear(context)
         WhxinnaSessionStore.clearAll(context)
-        prefs(context).edit { remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
+        prefs(context).edit {
+            remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING).remove(DORM_MISMATCH).remove(AUTOFILL_OWNER)
+        }
         // Explicit school logout or site switch only. Never erase the shared CAS jar on
         // dorm expiry, transport failure, or temporary loss of the classroom session.
         runCatching { CookieManager.getInstance().removeAllCookies(null) }
@@ -128,7 +163,11 @@ object CampusSession {
             if (activeProfile != null && activeProfile != key) expireOnlineSession(context)
             activeProfile = key
             SelectionScope.fromProfile(key)?.let { SelectionStore.activate(context, it.profile) }
-            store.edit { putBoolean(HAS_SESSION, true) }
+            store.edit {
+                if (store.getString(AUTOFILL_OWNER, null) != key) remove(AUTOFILL_OWNER)
+                if (store.getString(PROFILE, null) != key) remove(DORM_OWNER).remove(DORM_READING).remove(DORM_MISMATCH)
+                putBoolean(HAS_SESSION, true)
+            }
         }
         val saved = withContext(Dispatchers.IO) { ScheduleStore.read(context) }
         if (!valid() || saved?.username?.isBlank() == true) return null
@@ -218,7 +257,7 @@ object CampusSession {
                             academicName.value = bundle.studentName?.let { VerifiedName(key, bundle.student, it) }
                             putString(PROFILE, key)
                             val owner = DormElectricity.owner(key, bundle.student)
-                            if (owner != store.getString(DORM_OWNER, null)) remove(DORM_READING)
+                            if (owner != store.getString(DORM_OWNER, null)) remove(DORM_READING).remove(DORM_MISMATCH)
                             putString(DORM_OWNER, owner)
                         }
                     }
@@ -326,14 +365,15 @@ object CampusSession {
         return DormElectricity.owner(profile, student)?.takeIf { it == store.getString(DORM_OWNER, null) }
     }
 
-    internal data class DormAccess(val owner: String, val last: DormSnapshot?)
+    internal data class DormAccess(val owner: String, val last: DormSnapshot?, val mismatch: Boolean)
 
     internal fun dormAccess(context: Context, profile: String, student: String): DormAccess? {
         val owner = DormElectricity.owner(profile, student) ?: return null
         // 一次读取完整偏好快照。不能在主线程等待教务同步的文件写锁，也不能跨两次读取拼接不同账号。
         val values = prefs(context).all
-        if (values[HAS_SESSION] != true || values[PROFILE] != profile || values[DORM_OWNER] != owner) return null
-        return DormAccess(owner, DormElectricity.decode(values[DORM_READING] as? String))
+        if (values[HAS_SESSION] != true || values[PROFILE] != profile || values[DORM_OWNER] != owner ||
+            activeProfile?.let { it != profile } == true) return null
+        return DormAccess(owner, DormElectricity.decode(values[DORM_READING] as? String), values[DORM_MISMATCH] == true)
     }
 
     /** 和教务请求共用账号代次，但不占用教务互斥锁。校外超时不会阻塞课表、成绩或点名。 */
@@ -345,6 +385,7 @@ object CampusSession {
         transport: UsstPortal.Transport? = null,
         network: DormNetwork = DormNetwork.Direct,
         dormCallback: String? = null,
+        allowRenewal: Boolean = true,
     ): DormResult {
         val ticket = generation.get()
         return withContext(Dispatchers.IO) {
@@ -382,14 +423,20 @@ object CampusSession {
             dormRequests.withLock {
                 guard()
                 val portal = UsstPortal(scoped, ::guard)
-                val result = DormElectricity.query(portal, student, afterWebLogin, dormCallback)
+                val result = DormElectricity.query(portal, student, afterWebLogin, dormCallback, allowRenewal)
                 synchronized(this@CampusSession) {
                     guard()
                     if (ScheduleStore.read(context)?.username != student) {
                         return@synchronized DormResult.Failed(DormProblem.VERIFY_STUDENT)
                     }
                     if (result is DormResult.Updated) {
-                        prefs(context).edit { putString(DORM_READING, DormElectricity.encode(result.snapshot)) }
+                        prefs(context).edit {
+                            remove(DORM_MISMATCH)
+                            putString(DORM_READING, DormElectricity.encode(result.snapshot))
+                        }
+                    } else if (result == DormResult.Failed(DormProblem.ACCOUNT_MISMATCH)) {
+                        // Preserve the verified reading but keep it hidden, including after a network switch or restart.
+                        prefs(context).edit { putBoolean(DORM_MISMATCH, true) }
                     }
                     result
                 }

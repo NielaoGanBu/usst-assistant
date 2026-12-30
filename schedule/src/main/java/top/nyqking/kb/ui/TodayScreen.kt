@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Duration
@@ -129,6 +130,7 @@ fun TodayScreen(
     deadlines: List<ClassDeadline> = emptyList(),
     attendance: (Schedule.Slot) -> ClassAttendance? = { null },
     onFreeRooms: () -> Unit = {},
+    bottom: Dp = 0.dp,
 ) {
     val colors = LocalKbColors.current
     val schedule = saved.schedule
@@ -175,7 +177,7 @@ fun TodayScreen(
             val notice = remember(saved, today) { termNotice(schedule, saved.savedAt, now.schoolTime().toLocalDate()) }
             val hasEvents = rows.any { it is Event }
             val scroll = rememberScrollState()
-            Column(Modifier.fillMaxSize()
+            Column(Modifier.scrollBehindControls(bottom).fillMaxSize()
                 .then(if (page == pager.settledPage) Modifier else Modifier.clearAndSetSemantics {})
                 .verticalScroll(scroll).padding(horizontal = side).padding(top = 12.dp)) {
                 if (local != today) Text("回今天", color = colors.link, fontWeight = FontWeight.SemiBold,
@@ -242,7 +244,7 @@ fun TodayScreen(
                         fontSize = 12.sp, color = colors.muted, style = TabNumStyle,
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 18.dp))
                 }
-                Spacer(Modifier.height(42.dp))
+                Spacer(Modifier.height(bottom + 16.dp))
             }
         }
     }

@@ -135,6 +135,41 @@ class DormCampusIntegrationTest {
         assertTrue(fields.all.isEmpty())
     }
 
+    @Test fun autofillConsentBelongsToOneVerifiedAccountAndExpiresOnLogout() = runBlocking {
+        assertFalse(CampusSession.schoolAutofillEnabled(app))
+        assertFalse(CampusSession.setSchoolAutofill(app, "other", true))
+        assertTrue(CampusSession.setSchoolAutofill(app, profile, true))
+        assertEquals(profile, prefs.getString("school_autofill_owner", null))
+        assertFalse(Backup.exportJson(app).contains("school_autofill_owner"))
+        assertFalse(CampusSession.schoolAutofillEnabled(app, "other"))
+        CampusSession.expireOnlineSession()
+        assertTrue(CampusSession.schoolAutofillEnabled(app))
+        assertNull(CampusSession.linkClassroom(app, profile, fresh = false) { true })
+        assertTrue(CampusSession.schoolAutofillEnabled(app))
+        assertFalse(CampusSession.setSchoolAutofill(app, profile, false))
+        assertFalse(prefs.contains("school_autofill_owner"))
+        assertTrue(CampusSession.setSchoolAutofill(app, profile, true))
+        CampusSession.clearBrowserSession(app)
+        assertFalse(prefs.contains("school_autofill_owner"))
+        assertFalse(CampusSession.setSchoolAutofill(app, profile, true))
+    }
+
+    @Test fun switchingClassroomRevokesConsentAndRemovesThePreviousReadingBeforeAcademicSync() = runBlocking {
+        assertTrue(query(Fake { success() }) is DormResult.Updated)
+        assertTrue(CampusSession.setSchoolAutofill(app, profile, true))
+        // A fresh local timetable without a school link must not inherit either permission.
+        ScheduleStore.clear(app)
+        ScheduleStore.save(app, ScheduleApi.demo(app), "")
+        prefs.edit().remove("classroom_profile").apply()
+        assertNull(CampusSession.linkClassroom(app, "other", fresh = false) { true })
+        assertFalse(CampusSession.schoolAutofillEnabled(app))
+        assertFalse(prefs.contains("school_autofill_owner"))
+        assertFalse(prefs.contains("last_dorm_reading"))
+        assertFalse(prefs.contains("verified_dorm_owner"))
+        assertNull(CampusSession.dormAccess(app, profile, student))
+        assertNull(CampusSession.dormAccess(app, "other", student))
+    }
+
     @Test fun lastSnapshotIsLocalToBothOwnersNeverExportedAndRemovedOnLogout() = runBlocking {
         val answer = query(Fake { success() }) as DormResult.Updated
         assertTrue(answer.snapshot.checkedAt > 0)
@@ -165,9 +200,11 @@ class DormCampusIntegrationTest {
         }))
         assertEquals(DormResult.Failed(DormProblem.ACCOUNT_MISMATCH), query(Fake { success("other", "965.13") }))
         assertEquals(first.snapshot, CampusSession.dormAccess(app, profile, student)?.last)
+        assertTrue(checkNotNull(CampusSession.dormAccess(app, profile, student)).mismatch)
         assertFalse(prefs.all.values.any { it.toString().contains("965.13") })
         val updated = query(Fake { success(money = "0") }) as DormResult.Updated
         assertEquals("0", updated.snapshot.values.lightMoney)
+        assertFalse(checkNotNull(CampusSession.dormAccess(app, profile, student)).mismatch)
         assertEquals(updated.snapshot, CampusSession.dormAccess(app, profile, student)?.last)
     }
 

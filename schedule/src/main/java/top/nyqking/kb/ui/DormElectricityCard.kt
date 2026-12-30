@@ -67,7 +67,7 @@ internal data class DormPanel(
     val onAction: (() -> Unit)? = null,
 )
 
-/** 由宿主持有，分页预加载、切换与教务刷新均不发起宿舍请求。切换账号销毁在途任务与认证页。 */
+/** 宿主仅在校园页可见且位于前台时按需刷新。切换账号销毁在途任务与认证页。 */
 @Composable
 internal fun rememberDormPanel(
     student: String?,
@@ -96,7 +96,7 @@ internal fun rememberDormPanel(
     }
     if (profile == null || offline) {
         return DormPanel(
-            snapshot = access?.last, cached = true, action = if (offline) "重新验证" else "学校登录",
+            snapshot = access?.takeUnless { it.mismatch }?.last, cached = true, action = if (offline) "重新验证" else "学校登录",
             message = if (offline) "离线，联网并验证学校账号后可刷新。" else "登录学校账号后可查询本人的照明和空调余量。",
         )
     }
@@ -111,8 +111,9 @@ internal fun rememberDormPanel(
     return key(access.owner, network) {
         val scope = rememberCoroutineScope()
         val requestPairing by rememberUpdatedState(onPairingRequested)
-        var last by remember { mutableStateOf(access.last) }
-        var problem by remember { mutableStateOf<DormProblem?>(null) }
+        var last by remember { mutableStateOf(access.last.takeUnless { access.mismatch }) }
+        var problem by remember { mutableStateOf(DormProblem.ACCOUNT_MISMATCH.takeIf { access.mismatch }) }
+        var probedAfterExpiry by remember { mutableStateOf(false) }
         var loading by remember { mutableStateOf(false) }
         var showLogin by remember { mutableStateOf(false) }
         var cached by remember { mutableStateOf(true) }
@@ -120,8 +121,9 @@ internal fun rememberDormPanel(
         var prompted by remember(visible) { mutableStateOf(false) }
         val latestNetwork by rememberUpdatedState(connectivity)
         val canPrompt by rememberUpdatedState(visible && foreground)
-        fun refresh(afterWebLogin: Boolean, callback: String? = null) {
+        fun refresh(afterWebLogin: Boolean, callback: String? = null, probeOnly: Boolean = false) {
             if (loading) return
+            probedAfterExpiry = probeOnly
             startedOn = latestNetwork
             loading = true
             problem = null
@@ -130,6 +132,7 @@ internal fun rememberDormPanel(
                 try {
                     val result = CampusSession.refreshDorm(
                         context, profile, student, afterWebLogin, transport, network, callback,
+                        allowRenewal = !probeOnly,
                     )
                     when (result) {
                         is DormResult.Updated -> {
@@ -138,6 +141,9 @@ internal fun rememberDormPanel(
                         }
                         is DormResult.Failed -> {
                             problem = result.problem
+                            if (result.problem == DormProblem.ACCOUNT_MISMATCH || result.problem == DormProblem.VERIFY_STUDENT) {
+                                last = null
+                            }
                             if (canPrompt && !prompted && startedOn == latestNetwork &&
                                 ((network == DormNetwork.Direct && result.problem == DormProblem.UNREACHABLE) ||
                                     (network is DormNetwork.Automatic && result.problem in approvalIssues))
@@ -160,10 +166,10 @@ internal fun rememberDormPanel(
             if (!visible) showLogin = false
             if (!visible || !foreground) {
                 cached = true
-            } else if (!loading && !showLogin && problem == DormProblem.SIGN_IN) {
+            } else if (!loading && !showLogin && !probedAfterExpiry && problem == DormProblem.SIGN_IN) {
                 // Another school page may have renewed CAS while this card was away.
                 // One read on return, never a login prompt or a timer.
-                refresh(afterWebLogin = false)
+                refresh(afterWebLogin = false, probeOnly = true)
             }
         }
         LaunchedEffect(visible, foreground, retryAfterPairing, connectivity, loading) {
@@ -192,7 +198,9 @@ internal fun rememberDormPanel(
         )
         val issue = problem
         val message = when (issue) {
-            DormProblem.SIGN_IN -> "宿舍登录已失效，请在校方页面重新认证。"
+            DormProblem.SIGN_IN -> "宿舍登录已失效，点「学校认证」后将自动继续查询。"
+            DormProblem.AUTH_UNREACHABLE -> "无法连接校方认证站，请检查网络后重试。"
+            DormProblem.SCHOOL_UNAVAILABLE -> "校方服务暂时不可用，请稍后重试。"
             DormProblem.ACCOUNT_MISMATCH -> "宿舍与教务账号不一致，未显示本次读数。请核对校方登录账号。"
             DormProblem.NO_READINGS -> "宿舍系统暂未返回读数，请稍后再试。"
             DormProblem.INVALID_RESPONSE -> "宿舍系统返回的数据无法核实，请稍后重试。"
@@ -239,7 +247,10 @@ internal fun rememberDormPanel(
 }
 
 private val approvalIssues = setOf(DormProblem.PENDING_APPROVAL, DormProblem.PAIRING_REQUIRED)
-private val retryableNetworkIssues = setOf(DormProblem.UNREACHABLE, DormProblem.RELAY_UNREACHABLE, DormProblem.RELAY_TIMEOUT, DormProblem.ENROLL_NETWORK, DormProblem.ENROLL_TIMEOUT)
+private val retryableNetworkIssues = setOf(
+    DormProblem.UNREACHABLE, DormProblem.RELAY_UNREACHABLE, DormProblem.RELAY_TIMEOUT,
+    DormProblem.ENROLL_NETWORK, DormProblem.ENROLL_TIMEOUT,
+)
 
 private val dormTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CHINA)
 
@@ -305,7 +316,7 @@ internal fun DormElectricityCard(panel: DormPanel, networkRow: @Composable () ->
             }
             if (result.checkedAt > 0) {
                 val date = Instant.ofEpochMilli(result.checkedAt).atZone(ZoneId.systemDefault()).format(dormTime)
-                Text((if (panel.cached) "上次读数 · " else "更新于 ") + date, color = colors.muted,
+                Text((if (panel.cached) "上次读数 · 本机缓存 · " else "更新于 ") + date, color = colors.muted,
                     fontSize = 12.sp, lineHeight = 16.sp, style = TabNumStyle)
             }
         }

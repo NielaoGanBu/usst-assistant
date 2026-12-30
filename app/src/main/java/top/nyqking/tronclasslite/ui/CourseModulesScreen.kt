@@ -656,7 +656,8 @@ fun WebPortalScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             factory = { ctx ->
-                WebView(ctx).apply {
+                // General course content is never an authorized school login surface.
+                top.nyqking.kb.ui.SchoolLoginWebView(ctx, schoolLogin = false).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,

@@ -588,7 +588,7 @@ private class GlassBackdrop(val layer: GraphicsLayer) {
 private val LocalBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 
 @Composable
-internal fun HomeSurface(content: @Composable BoxScope.(Modifier) -> Unit) {
+internal fun HomeSurface(protectNavigation: Boolean = true, content: @Composable BoxScope.(Modifier) -> Unit) {
     val p = LocalLiteColors.current
     val backdrop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val layer = rememberGraphicsLayer()
@@ -603,7 +603,8 @@ internal fun HomeSurface(content: @Composable BoxScope.(Modifier) -> Unit) {
     CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize()) {
             content(capture)
-            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            // 校园主页的 Dock 自己绘制到底。再盖一层会在导航栏上沿截断按钮投影。
+            if (protectNavigation) Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .windowInsetsBottomHeight(WindowInsets.navigationBars).background(p.canvas.copy(alpha = .84f)))
         }
     }

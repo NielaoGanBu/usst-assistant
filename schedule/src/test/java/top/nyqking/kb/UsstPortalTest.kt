@@ -14,6 +14,21 @@ import org.junit.Test
 
 /** 虚构响应，完整走同一套服务跳转、表单字段、解析和账号核对逻辑。 */
 class UsstPortalTest {
+    @Test fun passwordManagerAcceptsOnlyTheExactHttpsSchoolLoginPage() {
+        val login = "https://ids6.usst.edu.cn/authserver/login"
+        assertTrue(top.nyqking.kb.ui.isSchoolPasswordPage(login))
+        assertTrue(top.nyqking.kb.ui.isSchoolPasswordPage(UsstPortal.DORM_LOGIN))
+        assertTrue(top.nyqking.kb.ui.isSchoolPasswordPage("https://ids6.usst.edu.cn:443/authserver/login"))
+        for (url in listOf(null, "", login + "#fragment", login + "/", login + ".other",
+            login.replace("https:", "http:"), login.replace("ids6", "user@ids6"),
+            login.replace(".cn/", ".cn.example.org/"), login.replace(".cn/", ".cn:444/"),
+            login.replace("/login", "/../authserver/login"), login.replace("/login", "/%6cogin"),
+            "https://ids6.usst.edu.cn/authserver/logout", UsstPortal.CLASSROOM,
+            UsstPortal.Service.ACADEMIC.entry, UsstPortal.Service.DORM.entry, "javascript:void(0)")) {
+            assertFalse(url, top.nyqking.kb.ui.isSchoolPasswordPage(url))
+        }
+    }
+
     private val date = LocalDate.of(2026, 12, 18)
     private val jwgl = "https://jwgl.usst.edu.cn"
     private val cas = "https://ids6.usst.edu.cn"

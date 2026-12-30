@@ -54,6 +54,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -115,9 +116,9 @@ class SchedulePages internal constructor(
     val summary: String,
     val studentName: String?,
     val error: String?,
-    val today: @Composable () -> Unit,
-    val week: @Composable () -> Unit,
-    val tools: @Composable (onSignIn: () -> Unit) -> Unit,
+    val today: @Composable (bottom: Dp) -> Unit,
+    val week: @Composable (bottom: Dp) -> Unit,
+    val tools: @Composable (bottom: Dp, onSignIn: () -> Unit) -> Unit,
     val profile: ScheduleProfile,
     val dayTitle: String,
     val dayDescription: String,
@@ -607,9 +608,10 @@ fun ScheduleHost(
                     classCount?.let { "$it 节课" }).joinToString(" · ").ifEmpty { summary },
                 resetDate = { pickDay(today) },
                 nextClasses = nextClasses,
-                today = {
+                today = { bottom ->
                     if (currentSaved != null) {
                         TodayScreen(
+                            bottom = bottom,
                             saved = currentSaved,
                             now = now,
                             onOpenSlot = { slot -> detailSelection = CourseSelection(slot) },
@@ -629,13 +631,14 @@ fun ScheduleHost(
                             },
                         )
                     } else {
-                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        Column(Modifier.scrollBehindControls(bottom).fillMaxSize().verticalScroll(rememberScrollState())
+                            .padding(16.dp).padding(bottom = bottom)) {
                             classroomSummary(null)
                             ScheduleStatus(syncing, syncError) { fetch() }
                         }
                     }
                 },
-                week = {
+                week = { bottom ->
                     if (schedule != null && activeWeek != null) {
                         val weeks = androidx.compose.foundation.pager.rememberPagerState(initialPage = activeWeek - 1) { schedule.maxWeek }
                         fun flip(week: Int) {
@@ -654,6 +657,7 @@ fun ScheduleHost(
                             userScrollEnabled = courseDraft == null) { page ->
                             Box(Modifier.fillMaxSize().then(if (weeks.settledPage == page) Modifier else Modifier.clearAndSetSemantics {})) {
                                 WeekScreen(
+                                    bottom = bottom,
                                     schedule = schedule,
                                     week = page + 1,
                                     now = schoolNow,
@@ -678,9 +682,12 @@ fun ScheduleHost(
                                 )
                             }
                         }
-                    } else ScheduleStatus(syncing, syncError) { fetch() }
+                    } else Column(Modifier.scrollBehindControls(bottom).fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(bottom = bottom)) {
+                        ScheduleStatus(syncing, syncError) { fetch() }
+                    }
                 },
-                tools = { onSignIn ->
+                tools = { bottom, onSignIn ->
                     val selectionEntry: @Composable () -> Unit = {
                         SelectionEntry(selectionScope, now.toInstant(), showSelection) { showSelection = true }
                     }
@@ -694,6 +701,7 @@ fun ScheduleHost(
                             }
                         }
                         ToolsScreen(
+                            bottom = bottom,
                             dormCard = { dormContent(onSignIn) },
                             schedule = schedule,
                             now = now,
@@ -708,7 +716,8 @@ fun ScheduleHost(
                             onOpenHolidays = { showHolidaySheet = true },
                             selection = selectionEntry,
                         )
-                    } else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    } else Column(Modifier.scrollBehindControls(bottom).fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(16.dp).padding(bottom = bottom)) {
                         dormContent(onSignIn)
                         Spacer(Modifier.height(10.dp))
                         selectionEntry()

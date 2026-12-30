@@ -118,7 +118,7 @@ internal fun SelectionReadWindow(scope: SelectionScope, dismiss: () -> Unit, acc
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             script?.let { observer ->
                 AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { context ->
-                    WebView(context).apply {
+                    SchoolLoginWebView(context, schoolLogin = false).apply {
                         web = this
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -130,7 +130,6 @@ internal fun SelectionReadWindow(scope: SelectionScope, dismiss: () -> Unit, acc
                         settings.loadWithOverviewMode = true
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
-                        importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                                 request.isForMainFrame || !SelectionRead.allowedResource(request.url.toString(), request.method)

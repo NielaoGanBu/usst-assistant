@@ -75,6 +75,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import top.nyqking.kb.CampusSession
 import top.nyqking.kb.ui.SchedulePages
+import top.nyqking.kb.ui.SchoolLoginWebView
 import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.SessionExpiredException
@@ -239,10 +240,12 @@ internal fun LoginScreen(
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        val school = CampusSession.isUsst(baseUrl)
+                        SchoolLoginWebView(ctx, schoolLogin = school).apply {
                             val cm = CookieManager.getInstance()
                             cm.setAcceptCookie(true)
-                            cm.setAcceptThirdPartyCookies(this, true)
+                            cm.setAcceptThirdPartyCookies(this, !school)
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
@@ -257,6 +260,7 @@ internal fun LoginScreen(
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     if (!request.isForMainFrame || !CampusSession.isUsst(baseUrl)) return false
+                                    blockSchoolAutofill()
                                     val original = request.url.toString()
                                     val target = CampusSession.loginDestination(original)
                                     if (target == original) return false
@@ -267,6 +271,7 @@ internal fun LoginScreen(
 
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                     if (view !== webViewRef) return
+                                    blockSchoolAutofill(failed = false)
                                     checkRequest = 0
                                     statusText = null
                                 }
@@ -278,15 +283,46 @@ internal fun LoginScreen(
                                 }
 
                                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                    if (view === webViewRef) schoolPageChanged(url)
                                     checkReturn(view, url)
                                 }
 
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                                    if (!school || !request.isForMainFrame) return null
+                                    val raw = request.url.toString()
+                                    if (CampusSession.loginDestination(raw) == raw) return null
+                                    return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(byteArrayOf()))
+                                }
+
+                                override fun onPageCommitVisible(view: WebView, url: String?) {
+                                    if (view === webViewRef && view.url == url) schoolPageCommitted(url)
+                                }
+
                                 override fun onPageFinished(view: WebView, url: String?) {
+                                    if (view === webViewRef && view.url == url) schoolPageCommitted(url)
                                     checkReturn(view, url)
+                                }
+
+                                override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, sslError: android.net.http.SslError) {
+                                    handler.cancel()
+                                    if (view === webViewRef) {
+                                        blockSchoolAutofill(failed = true)
+                                        checkRequest = 0
+                                        statusText = "登录页证书验证失败，请检查网络或稍后重试"
+                                    }
+                                }
+
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                                    if (view === webViewRef && request.isForMainFrame) {
+                                        blockSchoolAutofill(failed = true)
+                                        checkRequest = 0
+                                        statusText = "登录页暂时不可用，请稍后重试"
+                                    }
                                 }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                                     if (view === webViewRef && request.isForMainFrame) {
+                                        blockSchoolAutofill(failed = true)
                                         checkRequest = 0
                                         statusText = "登录页加载失败，请检查网络后点右上角刷新"
                                     }
@@ -299,6 +335,7 @@ internal fun LoginScreen(
                     onReset = null,
                     onRelease = { view ->
                         if (webViewRef === view) webViewRef = null
+                        view.blockSchoolAutofill()
                         view.stopLoading()
                         view.destroy()
                     },

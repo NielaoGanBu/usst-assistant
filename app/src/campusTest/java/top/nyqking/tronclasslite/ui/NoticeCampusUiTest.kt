@@ -250,13 +250,14 @@ class NoticeCampusUiTest {
         assertEquals(AuthorLinks.BLOG, shadowOf(ui.activity).nextStartedActivity.dataString)
         ui.onNodeWithText("作品集").performClick()
         assertEquals(AuthorLinks.PROJECTS, shadowOf(ui.activity).nextStartedActivity.dataString)
-        ui.onNodeWithText(AuthorLinks.EMAIL).performClick()
+        assertEquals("knie@dotmail.com", AuthorLinks.EMAIL)
+        ui.onNodeWithText("knie@dotmail.com").performClick()
         val email = shadowOf(ui.activity).nextStartedActivity
         assertEquals(Intent.ACTION_SENDTO, email.action)
-        assertEquals("mailto:" + AuthorLinks.EMAIL, email.dataString)
+        assertEquals("mailto:knie@dotmail.com", email.dataString)
         ui.onNodeWithText("复制邮箱").performClick()
         ui.onNodeWithText("已复制作者邮箱").assertIsDisplayed()
-        assertEquals(AuthorLinks.EMAIL, ctx.getSystemService(ClipboardManager::class.java)!!.primaryClip!!.getItemAt(0).text)
+        assertEquals("knie@dotmail.com", ctx.getSystemService(ClipboardManager::class.java)!!.primaryClip!!.getItemAt(0).text)
         shot("author-dark")
     }
 }

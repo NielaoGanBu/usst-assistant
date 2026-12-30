@@ -95,6 +95,17 @@ def verify(apk, tools, unsigned_beta=False, *, isolated=False):
             require("assets/" + notice in names, "missing " + notice)
             original = ROOT / "wallet-sdk/src/main/assets" / notice
             require(archive.read("assets/" + notice) == original.read_bytes(), "asset mismatch for " + notice)
+        # Preserve the original contact check for archived betas. New DEX files must
+        # contain the exact public address and must no longer include the retired one.
+        old_email = b"nielaoganbu@163.com"
+        code = int(version[2])
+        if code >= 331 or (unsigned_beta and code >= 303):
+            dex = [archive.read(name) for name in names if name.endswith(".dex")]
+            if code >= 331:
+                require(any(b"knie@dotmail.com" in data for data in dex), "missing author email")
+                require(not any(old_email in data for data in dex), "obsolete author email in DEX")
+            elif code >= 314:
+                require(any(old_email in data for data in dex), "missing original author email")
         relay_checked = False
         if unsigned_beta:
             require("assets/kb_demo.json" not in names and "androidx.activity.ComponentActivity" not in manifest,
@@ -111,7 +122,6 @@ def verify(apk, tools, unsigned_beta=False, *, isolated=False):
                         "unexpected broad media permission")
                 require(any("/Hani_ctc/" in name for name in names) and
                         "lib/arm64-v8a/libmlkit_google_ocr_pipeline.so" in names, "missing bundled Chinese OCR model")
-                dex = [archive.read(name) for name in names if name.endswith(".dex")]
                 for symbol in (b"Lcom/alipay/sdk/app/PayTask;", b"Lcom/alipay/sdk/app/AuthTask;",
                                b"Ltop/nyqking/wallet/WalletController;", b"Ltop/nyqking/wallet/WhxinnaWalletAccess;",
                                b"Lcom/whxinna/kmp/network/WhxinnaApi;", b"Lcom/whxinna/kmp/crypto/WhxinnaSigner;",
@@ -130,7 +140,7 @@ def verify(apk, tools, unsigned_beta=False, *, isolated=False):
                 require(all(any(text.encode() in data for data in dex) for text in required), "missing campus protocol")
                 if int(version[2]) >= 314:
                     # 公开作者链接不同于个人中转配置。验收固定公开路径，不豁免同域的任意服务。
-                    for expected in ("https://blog.nyqking.top/", "https://proj.knie.dev/", "nielaoganbu@163.com",
+                    for expected in ("https://blog.nyqking.top/", "https://proj.knie.dev/",
                                      "https://blog.nyqking.top/usst-notices/v1/", "public_announcements",
                                      "usst_selection_open", "自主选课", "预排课表", "消息中心"):
                         require(any(expected.encode() in data for data in dex), "missing public feature: " + expected)

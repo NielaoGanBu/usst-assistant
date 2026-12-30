@@ -22,6 +22,7 @@ internal data class DormSnapshot(val values: DormReadings, val checkedAt: Long)
 
 internal enum class DormProblem {
     SIGN_IN, ACCOUNT_MISMATCH, NO_READINGS, INVALID_RESPONSE, UNREACHABLE, VERIFY_STUDENT,
+    AUTH_UNREACHABLE, SCHOOL_UNAVAILABLE,
     DEVICE_CERTIFICATE, RELAY_UNREACHABLE, RELAY_TLS, RELAY_TRUST, RELAY_TIMEOUT, RELAY_NO_IDENTITY, SCHOOL_TLS, INVALID_NETWORK,
     PAIRING_REQUIRED, RATE_LIMITED, ENROLL_FAILED, ENROLL_TLS, ENROLL_NETWORK, ENROLL_TIMEOUT, DEVICE_KEY,
     PENDING_APPROVAL, APPROVAL_TIMEOUT,
@@ -137,12 +138,13 @@ internal object DormElectricity {
         }
     }
 
-    /** 手动查询才发请求。先用本站会话，过期时只尝试一次校方 SSO，再交还给可见认证页。 */
+    /** 已有会话优先。回前台的只读探测不触发认证，显式查询最多走一轮校方 SSO。 */
     suspend fun query(
         portal: UsstPortal,
         student: String,
         afterWebLogin: Boolean,
         dormCallback: String? = null,
+        allowRenewal: Boolean = true,
         now: () -> Long = System::currentTimeMillis,
     ): DormResult {
         if (!studentNumber.matches(student)) return DormResult.Failed(DormProblem.VERIFY_STUDENT)
@@ -158,11 +160,11 @@ internal object DormElectricity {
                 if (dormCallback != null) portal.finishDormLogin(dormCallback)
             }
             var result = fetch()
-            if (result == signIn && !afterWebLogin) {
+            if (result == signIn && !afterWebLogin && allowRenewal) {
                 val reachedCas = portal.resumeDorm()
                 result = fetch()
                 if (result == signIn && !reachedCas && portal.tryDormCas()) result = fetch()
-            } else if (result == signIn) {
+            } else if (result == signIn && afterWebLogin) {
                 // WebView 的 onPageFinished 可能早于 Cookie 写入，只补一次只读校验。
                 delay(450)
                 result = fetch()
@@ -182,7 +184,11 @@ internal object DormElectricity {
         } catch (_: javax.net.ssl.SSLException) {
             DormResult.Failed(DormProblem.SCHOOL_TLS)
         } catch (e: UsstPortal.HttpFailure) {
-            DormResult.Failed(if (e.status == 429) DormProblem.RATE_LIMITED else DormProblem.INVALID_RESPONSE)
+            DormResult.Failed(when (e.status) {
+                429 -> DormProblem.RATE_LIMITED
+                in 500..599 -> DormProblem.SCHOOL_UNAVAILABLE
+                else -> DormProblem.INVALID_RESPONSE
+            })
         } catch (_: Exception) {
             DormResult.Failed(DormProblem.UNREACHABLE)
         }

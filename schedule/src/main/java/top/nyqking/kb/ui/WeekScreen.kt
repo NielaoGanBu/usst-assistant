@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -61,6 +62,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDateTime
@@ -155,9 +158,11 @@ fun WeekScreen(
     addLabel: String = "手动加课",
     onPickDay: ((java.time.LocalDate) -> Unit)? = null,
     dueDates: Map<java.time.LocalDate, Int> = emptyMap(),
+    bottom: Dp = 0.dp,
 ) {
     val colors = LocalKbColors.current
     val density = LocalDensity.current
+    var controlsHeight by remember(onPickDay != null) { mutableStateOf(if (onPickDay != null) 48.dp else 0.dp) }
     // 长按拖选中的范围（松手后交给 onAddAt）
     var selection by remember { mutableStateOf<CourseSlot?>(null) }
     // 正在编辑的虚线块在屏幕上的上下边，以及课表滚动区的顶边（都是窗口坐标）
@@ -375,6 +380,7 @@ fun WeekScreen(
                     ) {
                         Column(
                             modifier = Modifier
+                                .scrollBehindControls(bottom + controlsHeight)
                                 .fillMaxSize()
                                 .verticalScroll(verticalScroll),
                         ) {
@@ -518,39 +524,48 @@ fun WeekScreen(
                                 textAlign = TextAlign.Center,
                             )
                             // 加课面板打开时多留出空间，才能把下面的节次滚到面板上方
-                            Spacer(Modifier.height(if (draft != null) 370.dp else 16.dp))
+                            Spacer(Modifier.height(bottom + controlsHeight + if (draft != null) 370.dp else 16.dp))
                         }
                     }
                 }
             }
-            if (onPickDay != null) {
-                val compactActions = density.fontScale > 1.3f
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (compactDays.size < 7 && draft == null) {
-                        val label = if (showWeekend) "收起周末" else "显示周末"
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label }
-                            .bouncyClick(role = Role.Button) { showWeekend = !showWeekend }, contentAlignment = Alignment.CenterStart) {
-                            Text(if (compactActions) (if (showWeekend) "收起" else "周末") else label,
-                                fontSize = 14.sp, color = colors.link)
-                        }
-                    } else Spacer(Modifier.weight(1f))
-                    CirclePagerButton(true, week > weekRange.first) { onChangeWeek(week - 1) }
-                    if (currentTermWeek != null && week != currentTermWeek) {
-                        Box(Modifier.heightIn(min = 48.dp).semantics { contentDescription = "回本周" }
-                            .bouncyClick(role = Role.Button) { onChangeWeek(currentTermWeek) }
-                            .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                            Text(if (compactActions) "本周" else "回本周", color = colors.link, fontSize = 13.sp)
-                        }
-                    } else Spacer(Modifier.width(4.dp))
-                    CirclePagerButton(false, week < weekRange.last) { onChangeWeek(week + 1) }
-                    if (draft == null) Box(Modifier.weight(1f).heightIn(min = 48.dp)
-                        .semantics { contentDescription = addLabel }.bouncyClick(role = Role.Button, onClick = onQuickAdd),
-                        contentAlignment = Alignment.CenterEnd) {
-                        Text(if (compactActions) "加课" else "＋ 添加课程", fontSize = 14.sp, color = colors.link)
+        }
+        if (onPickDay != null) {
+            val compactActions = density.fontScale > 1.3f
+            // 网格可滚到窗口边缘，固定操作栏与 Dock 共用底色，末行能完全滚到两者上方。
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().pointerInput(Unit) {}.drawBehind {
+                val fade = 16.dp.toPx()
+                drawRect(
+                    Brush.verticalGradient(listOf(colors.bg.copy(alpha = 0f), colors.bg), -fade, 0f),
+                    topLeft = Offset(0f, -fade), size = Size(size.width, size.height + fade),
+                )
+            }.padding(horizontal = 16.dp).padding(bottom = bottom)
+                .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                if (compactDays.size < 7 && draft == null) {
+                    val label = if (showWeekend) "收起周末" else "显示周末"
+                    Box(Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label }
+                        .bouncyClick(role = Role.Button) { showWeekend = !showWeekend }, contentAlignment = Alignment.CenterStart) {
+                        Text(if (compactActions) (if (showWeekend) "收起" else "周末") else label,
+                            fontSize = 14.sp, color = colors.link)
                     }
-                    else Spacer(Modifier.weight(1f))
+                } else Spacer(Modifier.weight(1f))
+                CirclePagerButton(true, week > weekRange.first) { onChangeWeek(week - 1) }
+                if (currentTermWeek != null && week != currentTermWeek) {
+                    Box(Modifier.heightIn(min = 48.dp).semantics { contentDescription = "回本周" }
+                        .bouncyClick(role = Role.Button) { onChangeWeek(currentTermWeek) }
+                        .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                        Text(if (compactActions) "本周" else "回本周", color = colors.link, fontSize = 13.sp)
+                    }
+                } else Spacer(Modifier.width(4.dp))
+                CirclePagerButton(false, week < weekRange.last) { onChangeWeek(week + 1) }
+                if (draft == null) Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .semantics { contentDescription = addLabel }.bouncyClick(role = Role.Button, onClick = onQuickAdd),
+                    contentAlignment = Alignment.CenterEnd) {
+                    Text(if (compactActions) "加课" else "＋ 添加课程", fontSize = 14.sp, color = colors.link)
                 }
+                else Spacer(Modifier.weight(1f))
             }
         }
     }

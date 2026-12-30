@@ -2,8 +2,11 @@ package top.nyqking.tronclasslite
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Trace
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -44,6 +47,23 @@ internal suspend fun openLocalStore(context: Context): Store = withContext(Dispa
         store
     } finally {
         Trace.endSection()
+    }
+}
+
+/** Dock 自行提供导航键底色。离开主页时恢复 enableEdgeToEdge 设置的保护。 */
+@Suppress("DEPRECATION")
+internal fun Window.useHomeNavigationBar(): () -> Unit {
+    // Android 10 起默认开启三键对比度遮罩，早期版本由 AndroidX 直接给导航栏上色。
+    val contrast = Build.VERSION.SDK_INT >= 29 && isNavigationBarContrastEnforced
+    val color = if (Build.VERSION.SDK_INT < 35) navigationBarColor else Color.TRANSPARENT
+    val divider = if (Build.VERSION.SDK_INT in 28..34) navigationBarDividerColor else Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
+    if (Build.VERSION.SDK_INT < 35) navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT in 28..34) navigationBarDividerColor = Color.TRANSPARENT
+    return {
+        if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = contrast
+        if (Build.VERSION.SDK_INT < 35) navigationBarColor = color
+        if (Build.VERSION.SDK_INT in 28..34) navigationBarDividerColor = divider
     }
 }
 

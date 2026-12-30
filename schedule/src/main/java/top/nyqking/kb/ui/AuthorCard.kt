@@ -36,7 +36,7 @@ import androidx.core.net.toUri
 object AuthorLinks {
     const val BLOG = "https://blog.nyqking.top/"
     const val PROJECTS = "https://proj.knie.dev/"
-    const val EMAIL = "nielaoganbu@163.com"
+    const val EMAIL = "knie@dotmail.com"
 }
 
 /** 只响应用户点击，不预取站点，也不向外部应用附加设备或学校数据。 */

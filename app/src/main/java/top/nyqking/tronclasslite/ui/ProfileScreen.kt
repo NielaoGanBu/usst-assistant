@@ -13,18 +13,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.nyqking.kb.CampusSession
 import top.nyqking.kb.ui.SchedulePages
+import top.nyqking.kb.ui.schoolAutofillAvailable
 import top.nyqking.kb.ui.segmentShadow
 import top.nyqking.tronclasslite.BuildConfig
 import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.Store
+import top.nyqking.tronclasslite.data.accountKey
 
 @Composable
 private fun AppVersion(app: AppState, updateSource: () -> Unit) {
@@ -194,6 +198,41 @@ private fun Option(icon: LiteIcon, title: String, value: String = "", hint: Stri
 private fun DividerLine() = HorizontalDivider(Modifier.padding(start = 50.dp), color = LocalLiteColors.current.line)
 
 @Composable
+internal fun SchoolAutofillOption(profile: String?, resumeCount: Int) {
+    val context = LocalContext.current
+    val p = LocalLiteColors.current
+    var enabled by remember(profile, resumeCount) { mutableStateOf(CampusSession.schoolAutofillEnabled(context, profile)) }
+    var verified by remember(profile, resumeCount) { mutableStateOf(CampusSession.canManageSchoolAutofill(context, profile)) }
+    DisposableEffect(context, profile, resumeCount) {
+        val stop = CampusSession.observeSchoolAutofill(context) {
+            verified = CampusSession.canManageSchoolAutofill(context, profile)
+            enabled = CampusSession.schoolAutofillEnabled(context, profile)
+        }
+        onDispose(stop)
+    }
+    val available = remember(resumeCount) { schoolAutofillAvailable(context) }
+    val status = when {
+        !verified -> "登录并核验本校账号后可开启。"
+        !available -> "系统自动填充未启用或不受支持，当前不会填充。"
+        else -> "是否提示取决于系统、密码管理器和校方网页。"
+    }
+    Group("校方认证") {
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp)
+            .toggleable(enabled, enabled = verified, role = Role.Switch) { requested ->
+                enabled = CampusSession.setSchoolAutofill(context, profile, requested)
+            }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("允许系统密码管理器填充", color = p.ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+                Text("仅限校方统一认证页。学校账号和密码由系统管理，应用不读取或保存密码。$status",
+                    color = p.ink2, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            Switch(enabled, onCheckedChange = null, enabled = verified,
+                colors = top.nyqking.kb.ui.campusSwitchColors(p.dark, p.primary))
+        }
+    }
+}
+
+@Composable
 internal fun ProfileScreen(page: Route.Profile, app: AppState, campus: SchedulePages,
     usst: Boolean, offline: Boolean, signIn: () -> Unit, updateSource: () -> Unit) {
     val p = LocalLiteColors.current
@@ -246,6 +285,12 @@ internal fun ProfileScreen(page: Route.Profile, app: AppState, campus: ScheduleP
                                         app.tab = LiteTab.Tools
                                     }
                                 }
+                            }
+                            if (usst && !campus.demo) {
+                                val key = remember(app.site, app.user?.id, app.offlineProfile) {
+                                    app.user?.id?.takeIf { it > 0 }?.let { accountKey(app.site, it) } ?: app.offlineProfile
+                                }
+                                SchoolAutofillOption(key, app.resumeCount)
                             }
                             if (usst) Group("独立账号") {
                                 Option(LiteIcon.Water, "住理生活", hint = "洗浴与钱包，单独授权登录") {

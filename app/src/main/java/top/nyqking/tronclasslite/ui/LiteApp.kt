@@ -73,7 +73,9 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -112,6 +114,7 @@ import top.nyqking.kb.ui.CampusModalBottomSheet
 import top.nyqking.tronclasslite.BuildConfig
 import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.RollcallWatch
+import top.nyqking.tronclasslite.useHomeNavigationBar
 import top.nyqking.tronclasslite.data.AccountPreferences
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AnswerOutcome
@@ -1083,7 +1086,7 @@ private fun CampusContent(
     }
     val view = LocalView.current
     val window = LocalActivity.current?.window
-    DisposableEffect(window, p.dark) {
+    DisposableEffect(window, p.dark, LocalConfiguration.current) {
         if (window != null) WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = !p.dark
             isAppearanceLightNavigationBars = !p.dark
@@ -1278,7 +1281,16 @@ private fun CampusContent(
                                     val inCard = app.inlineRollcallId.takeIf { app.tab == LiteTab.Today && !pagerState.isScrollInProgress }
                                     val floating = live.filterNot { it.id == inCard }
                                     val showCall = usst && !offline && (floating.isNotEmpty() || app.rollcallError != null)
-                                    HomeSurface { capture ->
+                                    // 实测高度包含导航栏和可选的签到条，列表末项只预留一次。
+                                    val dockBottom = with(LocalDensity.current) {
+                                        val safeBottom = WindowInsets.safeDrawing.getBottom(this).toDp()
+                                        when {
+                                            keyboard -> 0.dp
+                                            campus.editing -> safeBottom
+                                            else -> maxOf(clip.dock.height.toDp(), safeBottom + LiteSize.dock + 20.dp)
+                                        }
+                                    }
+                                    HomeSurface(protectNavigation = !usst) { capture ->
                                         val scrolled by remember(browse) {
                                             derivedStateOf {
                                                 when (app.tab) {
@@ -1318,7 +1330,7 @@ private fun CampusContent(
                                             ) {
                                                 when {
                                                     usst -> SchoolPage(
-                                                        tab, app, campus, browse, offline, showCall, messages.unread.size,
+                                                        tab, app, campus, browse, offline, dockBottom, messages.unread.size,
                                                         if (tab in DockPage.Study) Modifier.trackCoverBar(clip.homeBar) else Modifier,
                                                         onSignIn = ::resumeAfterLogin,
                                                     )
@@ -1357,16 +1369,23 @@ private fun CampusContent(
                                             app.pop()
                                         }
                                         if (activeScan == null && !campus.editing && !keyboard) {
+                                            // 离线重新登录时路由仍是 Home，只有 Dock 在场时才接管导航栏底色。
+                                            if (usst && app.currentRoute == Route.Home && window != null) {
+                                                DisposableEffect(window, LocalConfiguration.current) {
+                                                    onDispose(window.useHomeNavigationBar())
+                                                }
+                                            }
                                             Column(Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock)
-                                                .then(if (!usst) Modifier else Modifier.fillMaxWidth().drawBehind {
-                                                    val fade = if (shownPage == DockPage.Study) 34.dp.toPx() else 0f
-                                                    if (fade > 0f) drawRect(
+                                                // 按钮间的空白拦住下层列表的点击，不影响子按钮手势。
+                                                .then(if (!usst) Modifier else Modifier.fillMaxWidth().pointerInput(Unit) {}.drawBehind {
+                                                    // 从按钮上方渐变至按钮后方，延续同一底色直至窗口边缘。
+                                                    val fade = 16.dp.toPx()
+                                                    drawRect(
                                                         androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                            listOf(p.canvas.copy(alpha = 0f), p.canvas), -fade, 0f),
+                                                            listOf(p.canvas.copy(alpha = 0f), p.canvas), -fade, fade),
                                                         topLeft = androidx.compose.ui.geometry.Offset(0f, -fade),
-                                                        size = androidx.compose.ui.geometry.Size(size.width, fade),
+                                                        size = androidx.compose.ui.geometry.Size(size.width, size.height + fade),
                                                     )
-                                                    drawRect(p.canvas)
                                                 }),
                                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                                 AnimatedVisibility(visible = showCall,
@@ -1595,7 +1614,7 @@ internal fun ImmersiveBars() {
     val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
     val dark = LocalLiteColors.current.dark
-    DisposableEffect(window, dark) {
+    DisposableEffect(window, dark, LocalConfiguration.current) {
         val bars = WindowCompat.getInsetsController(window, view)
         bars.isAppearanceLightStatusBars = false
         bars.isAppearanceLightNavigationBars = false

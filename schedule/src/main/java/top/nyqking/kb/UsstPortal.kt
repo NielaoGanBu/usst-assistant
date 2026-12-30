@@ -15,7 +15,7 @@ internal class UsstPortal(
     private val ensureCurrent: () -> Unit = {},
 ) {
     class HttpFailure(val status: Int) : IOException("学校服务响应异常")
-    class SignInRequired : IOException("学校需要再次确认身份")
+    class SignInRequired(val serviceRejected: Boolean = false) : IOException("学校需要再次确认身份")
     class Response(
         val status: Int,
         val location: String?,
@@ -112,7 +112,7 @@ internal class UsstPortal(
             transport.setCookie(url, header)
         }
         // Apply school-issued cookie rotations/deletions before the single dorm SSO attempt.
-        if (expired) throw SignInRequired()
+        if (expired) throw SignInRequired(serviceRejected = URI(url).host == Service.DORM.host)
         return response
     }
 
@@ -143,25 +143,59 @@ internal class UsstPortal(
     /** 只接收校方主框架的宿舍回跳，不读取表单，票据仅用于此轮原站 GET。 */
     fun finishDormLogin(callback: String) {
         if (!Service.DORM.returned(callback)) throw SignInRequired()
-        followSchoolLogin(Service.DORM, callback)
+        followSchoolLogin(Service.DORM, callback, returning = true)
     }
 
-    private fun followSchoolLogin(service: Service, first: String): Boolean {
+    private fun followSchoolLogin(service: Service, first: String, returning: Boolean = false): Boolean {
         var url = first
         val visited = mutableSetOf<String>()
         var allowHomeReturn = false
+        val dorm = service == Service.DORM
+        var reachedCas = false
+        var returnedFromCas = returning
+        var seenTicket = false
         repeat(12) {
             if (!visited.add(url)) {
                 // CAS 票据回调写入 Cookie 后可再跳转一次到最初的干净首页。
                 if (!allowHomeReturn || url != service.entry) throw SignInRequired()
                 allowHomeReturn = false
             }
-            val reply = exchange(url, dorm = service == Service.DORM)
+            val uri = URI(url)
+            val atCas = uri.host == "ids6.usst.edu.cn"
+            if (dorm) {
+                if (atCas) {
+                    // A callback must not start a second CAS chain, even with a different URL.
+                    if (returnedFromCas) throw SignInRequired()
+                    reachedCas = true
+                } else {
+                    if (reachedCas) returnedFromCas = true
+                    if (uri.query.orEmpty().split('&').any { it.substringBefore('=').equals("ticket", true) }) {
+                        if (seenTicket) throw SignInRequired()
+                        seenTicket = true
+                        returnedFromCas = true
+                    }
+                }
+            }
+            val reply = try {
+                exchange(url, dorm = dorm)
+            } catch (e: SignInRequired) {
+                // Some expired sessions get an HTTP denial on the homepage itself, before a CAS redirect.
+                if (!dorm || returnedFromCas || url != service.entry || !e.serviceRejected) throw e
+                ensureCurrent()
+                if (transport.getCookies(DORM_LOGIN).isBlank()) throw e
+                url = DORM_LOGIN
+                return@repeat
+            } catch (e: IOException) {
+                if (dorm && atCas && e !is HttpFailure && e !is javax.net.ssl.SSLException) {
+                    throw DormAccessFailure(DormProblem.AUTH_UNREACHABLE)
+                }
+                throw e
+            }
             if (reply.status == 200) {
                 if (URI(url).host != service.host || URI(url).port == 8600 || isLoginPage(reply.body) ||
                     "login_slogin" in URI(url).path.orEmpty()
                 ) throw SignInRequired()
-                return visited.any { URI(it).host == "ids6.usst.edu.cn" }
+                return reachedCas || returnedFromCas
             }
             if (reply.status !in redirects || reply.location.isNullOrBlank()) throw SignInRequired()
             if (service != Service.ACADEMIC && URI(url).host == service.host && URI(url).port != 8600 &&

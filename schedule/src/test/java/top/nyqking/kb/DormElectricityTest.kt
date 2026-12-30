@@ -131,6 +131,94 @@ class DormElectricityTest {
 
     private val anonymous get() = json("""{"Success":true,"Status":999,"Data":null}""")
 
+    @Test fun liveDormSessionNeverTouchesTheAuthenticationHostAndPassiveProbeIsReadOnly() = runBlocking {
+        val web = Fake { url ->
+            assertEquals(api, url)
+            json(document())
+        }
+        web.jar[dorm.host] = "existing"
+        assertEquals(parse(document()), DormElectricity.query(UsstPortal(web), student, false) { now })
+        assertEquals(listOf(api to "existing"), web.requests)
+        val expired = Fake { anonymous }
+        assertEquals(failed(DormProblem.SIGN_IN),
+            DormElectricity.query(UsstPortal(expired), student, false, allowRenewal = false))
+        assertEquals(listOf(api to ""), expired.requests)
+    }
+
+    @Test fun rejectedDormHomeUsesExistingCasOnceAndOnlyWithItsOwnCookie() = runBlocking {
+        for (status in listOf(401, 403)) {
+            val callback = dorm.entry + "default.aspx?ticket=fixture"
+            var signedIn = false
+            val web = Fake { url ->
+                when (url) {
+                    api -> if (signedIn) json(document()) else anonymous
+                    dorm.entry -> UsstPortal.Response(status, null, "", listOf("expired=; Max-Age=0"))
+                    UsstPortal.DORM_LOGIN -> UsstPortal.Response(302, callback, "")
+                    callback -> {
+                        signedIn = true
+                        UsstPortal.Response(200, null, "", listOf("renewed=1; Secure"))
+                    }
+                    else -> error("unexpected hop")
+                }
+            }
+            assertEquals(parse(document()), DormElectricity.query(UsstPortal(web), student, false) { now })
+            assertEquals(listOf(api, dorm.entry, UsstPortal.DORM_LOGIN, callback, api), web.requests.map { it.first })
+            assertEquals("simulated-cas", web.requests[2].second)
+            assertEquals("renewed=1; Secure", web.requests.last().second)
+            val noSession = Fake { url -> if (url == api) anonymous else UsstPortal.Response(status, null, "") }
+            noSession.jar.clear()
+            assertEquals(failed(DormProblem.SIGN_IN), DormElectricity.query(UsstPortal(noSession), student, false))
+            assertEquals(listOf(api, dorm.entry), noSession.requests.map { it.first })
+        }
+    }
+
+    @Test fun callbackNeverRestartsCasOrReusesATicketUnderADifferentUrl() = runBlocking {
+        val callback = dorm.entry + "default.aspx?ticket=single-use"
+        for (next in listOf(UsstPortal.DORM_LOGIN, callback + "&extra=1", callback)) {
+            val web = Fake { url ->
+                when (url) {
+                    api -> anonymous
+                    dorm.entry -> UsstPortal.Response(302, cas, "")
+                    cas -> UsstPortal.Response(302, callback, "")
+                    callback -> UsstPortal.Response(302, next, "")
+                    else -> error("must not follow")
+                }
+            }
+            assertEquals(failed(DormProblem.SIGN_IN), DormElectricity.query(UsstPortal(web), student, false))
+            assertEquals(listOf(api, dorm.entry, cas, callback), web.requests.map { it.first })
+            web.requests.clear()
+            assertEquals(failed(DormProblem.SIGN_IN), DormElectricity.query(UsstPortal(web), student, true, callback))
+            assertEquals(listOf(callback), web.requests.map { it.first })
+        }
+    }
+
+    @Test fun dormRedirectWithATicketAlreadyCountsAsTheOnlyRecoveryAttempt() = runBlocking {
+        val callback = dorm.entry + "default.aspx?ticket=synthetic"
+        val web = Fake { url ->
+            when (url) {
+                api -> anonymous
+                dorm.entry -> UsstPortal.Response(302, callback, "")
+                callback -> UsstPortal.Response(200, null, "")
+                else -> error("no additional CAS navigation")
+            }
+        }
+        assertEquals(failed(DormProblem.SIGN_IN), DormElectricity.query(UsstPortal(web), student, false))
+        assertEquals(listOf(api, dorm.entry, callback, api), web.requests.map { it.first })
+    }
+
+    @Test fun casConnectivityFailureDoesNotMasqueradeAsDormExpiryOrPromptForPrivateRouting() = runBlocking {
+        val web = Fake { url ->
+            when (url) {
+                api -> anonymous
+                dorm.entry -> UsstPortal.Response(302, cas, "")
+                cas -> throw SocketTimeoutException()
+                else -> error("unexpected hop")
+            }
+        }
+        assertEquals(failed(DormProblem.AUTH_UNREACHABLE), DormElectricity.query(UsstPortal(web), student, false))
+        assertEquals(listOf(api, dorm.entry, cas), web.requests.map { it.first })
+    }
+
     @Test fun ticketCanReturnToTheCleanHomeWithoutExpandingCookieScope() = runBlocking {
         var homes = 0
         var calls = 0
@@ -205,7 +293,7 @@ class DormElectricityTest {
         val errors = listOf(
             DormProblem.SCHOOL_TLS to Fake { throw javax.net.ssl.SSLException("fixture") },
             DormProblem.RATE_LIMITED to Fake { UsstPortal.Response(429, null, "") },
-            DormProblem.INVALID_RESPONSE to Fake { UsstPortal.Response(503, null, "") },
+            DormProblem.SCHOOL_UNAVAILABLE to Fake { UsstPortal.Response(503, null, "") },
             DormProblem.RELAY_TIMEOUT to Fake { throw DormAccessFailure(DormProblem.RELAY_TIMEOUT) },
         )
         for ((expected, client) in errors) {

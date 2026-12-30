@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import top.nyqking.kb.ui.scrollBehindControls
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseHubData
@@ -131,7 +132,7 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState,
     val transition = LocalCoverTransition.current
     val pull = rememberPullToRefreshState()
     val padding = if (campus == null) homePadding() else androidx.compose.foundation.layout.PaddingValues(
-        start = LiteSize.page, top = 4.dp, end = LiteSize.page, bottom = bottom + 42.dp)
+        start = LiteSize.page, top = 4.dp, end = LiteSize.page, bottom = bottom + 16.dp)
     val assignments = remember(app.todos, all, query) { studyTasks(app.todos, all, query) }
     val lessons = remember(campus?.nextClasses, all, app.selectedSemesterId) {
         val current = app.semesters.firstOrNull { it.isActive }?.id
@@ -168,7 +169,8 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState,
                     }
                 }
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns), state = browse.courses(tiles), modifier = Modifier.fillMaxSize(),
+                    columns = GridCells.Fixed(columns), state = browse.courses(tiles),
+                    modifier = Modifier.scrollBehindControls(bottom).fillMaxSize(),
                     contentPadding = padding, horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
                 ) {

@@ -137,6 +137,14 @@ class UpdateChannelTest {
             val final = info(check(enabled, 330, name(330)))
             assertFalse(final.prerelease)
             assertEquals(331, final.versionCode)
+            assertEquals("3.2.3", final.versionName)
+            fun install(id: String = UpdateChannel.PACKAGE, signer: String = "release", code: Long = 331L) =
+                UpdatePolicy.checkIdentity(final, UpdateChannel.PACKAGE, 330L, setOf("release"),
+                    id, code, "3.2.3", setOf(signer))
+            install()
+            assertThrows(ApiException::class.java) { install(id = UpdateChannel.PACKAGE + ".beta") }
+            assertThrows(ApiException::class.java) { install(signer = "other") }
+            assertThrows(ApiException::class.java) { install(code = 330L) }
             responses[stableUrl] = stable()
         }
         val git = "https://custom.test/latest"

@@ -43,20 +43,27 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +75,23 @@ import kotlin.math.sin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * 在顶对齐的容器内让列表绘制到窗口底边，滚动定位只使用浮动控件上方的可见区域。
+ * 列表本身仍按完整高度测量，末项通过内容内边距滚出遮挡。
+ */
+fun Modifier.scrollBehindControls(bottom: Dp): Modifier =
+    if (bottom <= 0.dp) this else clip(ScrollOutline(bottom)).layout { measurable, constraints ->
+        val list = measurable.measure(constraints)
+        val visible = (list.height - bottom.roundToPx()).coerceAtLeast(constraints.minHeight)
+        layout(list.width, visible) { list.place(0, 0) }
+    }
+
+// 交互和无障碍滚动的可见边界止于控件上方，只有绘制轮廓延伸到控件下方。
+private data class ScrollOutline(val bottom: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
+        Outline.Rectangle(Rect(0f, 0f, size.width, size.height + with(density) { bottom.toPx() }))
+}
 
 /**
  * 全站统一弹簧按压回弹修饰符：

@@ -59,7 +59,9 @@ internal fun SchoolSignIn(
     val colors = LocalKbColors.current
     val dorm = service == UsstPortal.Service.DORM
     val privateDorm = dorm && onPrivateDormReturn != null
-    val entry = if (privateDorm) UsstPortal.DORM_LOGIN else service.entry
+    // An expired dorm homepage can be a generic 200 shell. Start interactive login at CAS
+    // on both routes so the shell cannot immediately dismiss the authentication dialog.
+    val entry = if (dorm) UsstPortal.DORM_LOGIN else service.entry
     val dormReturn by rememberUpdatedState(onPrivateDormReturn)
     val done by rememberUpdatedState(onAuthenticated)
     var web by remember { mutableStateOf<WebView?>(null) }
@@ -75,7 +77,7 @@ internal fun SchoolSignIn(
     }
 
     fun consumeReturn(view: WebView, url: String) {
-        if (web !== view || !privateDorm || completing || !service.returned(url)) return
+        if (web !== view || !privateDorm || completing || error != null || !service.returned(url)) return
         completing = true
         view.stopLoading()
         dormReturn?.invoke(url)
@@ -108,9 +110,10 @@ internal fun SchoolSignIn(
             AndroidView(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 factory = { context ->
-                    WebView(context).apply {
+                    SchoolLoginWebView(context, schoolLogin = academicPage == null).apply {
                         web = this
                         CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
@@ -122,9 +125,7 @@ internal fun SchoolSignIn(
                             settings.displayZoomControls = false
                         }
                         if (dorm || academicPage != null) {
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                             settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                         }
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
@@ -138,6 +139,7 @@ internal fun SchoolSignIn(
 
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 if (!request.isForMainFrame) return false
+                                blockSchoolAutofill()
                                 val raw = request.url.toString()
                                 if (privateDorm && service.returned(raw)) {
                                     if (request.method == "GET") consumeReturn(view, raw)
@@ -163,10 +165,18 @@ internal fun SchoolSignIn(
                                 if (privateDorm && request.url.host == service.host) {
                                     if (request.isForMainFrame && request.method == "GET" && service.returned(raw)) {
                                         view.post { consumeReturn(view, raw) }
+                                    } else if (request.isForMainFrame) {
+                                        view.post {
+                                            if (web === view && !completing) {
+                                                blockSchoolAutofill(failed = true)
+                                                error = "校方回调格式已变化，请重试"
+                                                loading = false
+                                            }
+                                        }
                                     }
                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
                                 }
-                                if ((dorm || academicPage != null) && request.isForMainFrame && service.navigation(raw) == null) {
+                                if (request.isForMainFrame && service.navigation(raw) != raw) {
                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
                                 }
                                 return null
@@ -174,10 +184,9 @@ internal fun SchoolSignIn(
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 if (web !== view) return
-                                if (privateDorm && service.returned(url)) {
-                                    consumeReturn(view, url)
-                                    return
-                                }
+                                blockSchoolAutofill(failed = false)
+                                // Only the request callbacks know the HTTP method. Never convert a POST to a GET.
+                                if (privateDorm && service.returned(url)) return
                                 loading = true
                                 error = null
                                 // 只展示认证页，宿舍首页可能带有上一位登录者的姓名或房间信息。
@@ -185,11 +194,28 @@ internal fun SchoolSignIn(
                             }
 
                             override fun onPageCommitVisible(view: WebView, url: String) {
-                                if (web === view && view.url == url) showAuthentication(view, url)
+                                if (web === view && view.url == url) {
+                                    showAuthentication(view, url)
+                                    if (error == null && !completing) schoolPageCommitted(url)
+                                }
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                if (web === view) schoolPageChanged(url)
+                            }
+
+                            override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, sslError: android.net.http.SslError) {
+                                handler.cancel()
+                                if (web === view) {
+                                    blockSchoolAutofill(failed = true)
+                                    error = "校方连接证书验证失败，请检查网络或稍后重试"
+                                    loading = false
+                                }
                             }
 
                             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                                 if (web === view && request.isForMainFrame) {
+                                    blockSchoolAutofill(failed = true)
                                     error = "校方页面暂时不可用，请稍后重试"
                                     loading = false
                                 }
@@ -197,7 +223,8 @@ internal fun SchoolSignIn(
 
                             override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
                                 if (web === view && request.isForMainFrame) {
-                                    error = if (dorm && !privateDorm) "无法连接宿舍系统，请接入校园网后重试"
+                                    blockSchoolAutofill(failed = true)
+                                    error = if (dorm && !privateDorm && request.url.host == service.host) "无法连接宿舍系统，请接入校园网后重试"
                                         else "学校认证页面加载失败，请检查网络后重试"
                                     loading = false
                                 }
@@ -207,6 +234,7 @@ internal fun SchoolSignIn(
                                 if (web !== view || view.url != url) return
                                 showAuthentication(view, url)
                                 loading = false
+                                if (error == null && !completing) schoolPageCommitted(url)
                                 if (error == null && service.returned(url)) {
                                     if (academicPage == null) verify()
                                     else if (openSelection) {
@@ -223,6 +251,7 @@ internal fun SchoolSignIn(
                 onReset = null,
                 onRelease = { view ->
                     web = null
+                    view.blockSchoolAutofill()
                     view.stopLoading()
                     view.destroy()
                 },
