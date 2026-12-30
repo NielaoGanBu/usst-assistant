@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -180,6 +181,7 @@ class CampusUiTest {
             ui.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(2f, 1.3f)) { ClassroomContent(state) }
             }
+            ui.awaitCampusHome()
             ui.tab("今天").assertIsDisplayed()
             ui.onNodeWithContentDescription("扫一扫").assertDoesNotExist()
             ui.onNodeWithContentDescription("扫码").assertIsDisplayed()
@@ -207,6 +209,7 @@ class CampusUiTest {
         val request = mutableStateOf<LiteTab?>(LiteTab.Schedule)
         try {
             ui.setContent { ClassroomContent(state, requestedPage = request.value, onPageHandled = { request.value = null }) }
+            ui.awaitCampusHome()
             ui.tab("周").assertIsSelected()
             assertEquals(LiteTab.Schedule, state.tab)
             assertEquals(null, request.value)
@@ -327,6 +330,7 @@ class CampusUiTest {
         }
         try {
             ui.setContent { ClassroomContent(state) }
+            ui.awaitCampusHome()
             ui.onNodeWithContentDescription("个人中心").performClick()
             ui.onNodeWithText("林小雨同学").assertIsDisplayed()
             ui.capture("settings-name")
@@ -476,6 +480,7 @@ class CampusUiTest {
         }
         try {
             ui.setContent { ClassroomContent(state, relayHost = host, relayIp = address.value) }
+            ui.awaitCampusHome()
             ui.onNodeWithText("校外已启用").assertIsDisplayed()
             ui.onNodeWithText("更多").performClick()
             ui.onNodeWithText("17.80 元").assertIsDisplayed()
@@ -521,6 +526,7 @@ class CampusUiTest {
         val prefix = if (grid) "grid" else "list"
         try {
             ui.setContent { ClassroomContent(state) }
+            ui.awaitCampusHome()
             ui.tab("今天").assertIsDisplayed()
             ui.capture("$prefix-courses")
             ui.mainClock.autoAdvance = false
@@ -611,6 +617,11 @@ class CampusUiTest {
 private val tabRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
 
 private fun AndroidComposeTestRule<*, *>.tab(label: String) = onNode(hasText(label) and tabRole)
+
+// ScheduleHost 在 IO 线程读取课表。等 Dock 可见后再交互或冻结时钟，不预设选中的页面。
+private fun AndroidComposeTestRule<*, *>.awaitCampusHome() {
+    waitUntil("上理首页的今天标签可见", timeoutMillis = 12_000) { tab("今天").isDisplayed() }
+}
 
 private fun AndroidComposeTestRule<*, *>.capture(name: String, dialog: Boolean = false): Bitmap {
     val output = File(System.getProperty("campus.artifacts"), "$name.png")

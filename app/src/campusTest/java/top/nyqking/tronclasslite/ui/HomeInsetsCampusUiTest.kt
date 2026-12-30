@@ -209,7 +209,10 @@ class HomeInsetsCampusUiTest {
         tab("学习").performClick()
         assertFalse(ui.activity.window.isNavigationBarContrastEnforced)
         ui.onNodeWithText("登录后签到").performClick()
-        ui.onNodeWithText("学校统一身份认证").assertIsDisplayed()
+        // 旧会话清理和 Cookie 写回在 Compose 时钟之外完成，期间仍是加载页。
+        val title = ui.onNodeWithText("学校统一身份认证")
+        ui.waitUntil("学校统一身份认证标题可见", timeoutMillis = 12_000) { title.isDisplayed() }
+        title.assertIsDisplayed()
         assertEquals(Route.Home, app.currentRoute)
         assertTrue(ui.activity.window.isNavigationBarContrastEnforced)
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
