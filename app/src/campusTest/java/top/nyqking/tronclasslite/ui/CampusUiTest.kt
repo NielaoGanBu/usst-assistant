@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -1099,6 +1100,8 @@ class ScheduleCampusUiTest {
         at(13, 36)
         ui.onNodeWithText("正在上课").assertIsDisplayed()
         ui.onNodeWithText("正在签到").assertIsDisplayed()
+        ui.onNodeWithContentDescription("签到，1 项进行中").assertIsDisplayed().assertHasClickAction()
+        ui.capture("attendance-light")
         ui.onNodeWithText("数字口令").assertDoesNotExist()
         val match = RollcallItem(3, 91, "程序设计基础", "点名", RollcallKind.NUMBER, status = "in_progress")
         ui.runOnIdle { state.rollcalls = listOf(match) }
@@ -1127,6 +1130,8 @@ class ScheduleCampusUiTest {
         at(14, 25)
         ui.onNodeWithText("正在上课").assertDoesNotExist()
         ui.onNodeWithText("正在签到").assertIsDisplayed()
+        ui.onNodeWithContentDescription("签到，1 项进行中").assertIsDisplayed().assertHasClickAction()
+        ui.capture("attendance-dark")
         ui.onNodeWithText("✓ 已签到").assertDoesNotExist()
         at(23, 59)
         ui.runOnIdle { clock.value = java.time.Clock.fixed(wednesday.plusDays(1).atStartOfDay(zone).toInstant(), zone) }

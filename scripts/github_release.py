@@ -18,7 +18,7 @@ REPO = "NielaoGanBu/usst-assistant"
 API = f"repos/{REPO}"
 # Sign-only builds leave no public tag. Review the latest reservation with the
 # source version, and keep it here when the next public release is prepared.
-SIGN_ONLY_PREVIEW = "3.2.3-preview.330"
+SIGN_ONLY_PREVIEW = "3.3.1-preview.333"
 
 
 def gh(*args):

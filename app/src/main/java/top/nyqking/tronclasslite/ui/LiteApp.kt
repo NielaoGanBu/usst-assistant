@@ -1282,12 +1282,12 @@ private fun CampusContent(
                                     val floating = live.filterNot { it.id == inCard }
                                     val showCall = usst && !offline && (floating.isNotEmpty() || app.rollcallError != null)
                                     // 实测高度包含导航栏和可选的签到条，列表末项只预留一次。
+                                    val safeBottom = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
                                     val dockBottom = with(LocalDensity.current) {
-                                        val safeBottom = WindowInsets.safeDrawing.getBottom(this).toDp()
                                         when {
                                             keyboard -> 0.dp
-                                            campus.editing -> safeBottom
-                                            else -> maxOf(clip.dock.height.toDp(), safeBottom + LiteSize.dock + 20.dp)
+                                            campus.editing -> safeBottom.toDp()
+                                            else -> maxOf(clip.dock.height.toDp(), safeBottom.toDp() + LiteSize.dock + 20.dp)
                                         }
                                     }
                                     HomeSurface(protectNavigation = !usst) { capture ->
@@ -1378,13 +1378,15 @@ private fun CampusContent(
                                             Column(Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock)
                                                 // 按钮间的空白拦住下层列表的点击，不影响子按钮手势。
                                                 .then(if (!usst) Modifier else Modifier.fillMaxWidth().pointerInput(Unit) {}.drawBehind {
-                                                    // 从按钮上方渐变至按钮后方，延续同一底色直至窗口边缘。
-                                                    val fade = 16.dp.toPx()
+                                                    // Preview keeps content visible around the glass and through
+                                                    // the gap. Only the system navigation area needs protection.
+                                                    val start = if (previewGlass) size.height - safeBottom - 16.dp.toPx() else -16.dp.toPx()
+                                                    val end = if (previewGlass) size.height - safeBottom - 9.dp.toPx() else 16.dp.toPx()
                                                     drawRect(
                                                         androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                            listOf(p.canvas.copy(alpha = 0f), p.canvas), -fade, fade),
-                                                        topLeft = androidx.compose.ui.geometry.Offset(0f, -fade),
-                                                        size = androidx.compose.ui.geometry.Size(size.width, size.height + fade),
+                                                            listOf(p.canvas.copy(alpha = 0f), p.canvas), start, end),
+                                                        topLeft = androidx.compose.ui.geometry.Offset(0f, start),
+                                                        size = androidx.compose.ui.geometry.Size(size.width, size.height - start),
                                                     )
                                                 }),
                                                 horizontalAlignment = Alignment.CenterHorizontally) {

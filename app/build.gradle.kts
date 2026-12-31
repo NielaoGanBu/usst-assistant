@@ -38,8 +38,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 332
-        versionName = "3.3.0"
+        versionCode = 333
+        versionName = "3.3.1"
         buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 
         ndk {
@@ -138,6 +138,16 @@ android {
     }
 }
 
+// Only the validated in-place preview and debug compile the renderer and ship its licence.
+val glassPreview = android.buildTypes.getByName("release").versionNameSuffix == "-preview.${android.defaultConfig.versionCode}"
+for (variant in listOf("debug", "release", "beta")) {
+    val glass = variant == "debug" || (variant == "release" && glassPreview)
+    android.sourceSets.getByName(variant) {
+        kotlin.directories.add(if (glass) "src/glassDock/java" else "src/classicDock/java")
+        if (glass) assets.srcDir("src/glassDock/assets")
+    }
+}
+
 // Debug, lint and unit tests need no signing secrets. Never silently assemble an unsigned release.
 if (!canSignRelease) {
     val requireReleaseSigning = tasks.register("requireReleaseSigning") {
@@ -161,6 +171,11 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
+    // Backdrop 1.0.1 is the last 1.9.x Compose line. Use the app's existing
+    // Foundation, UI, Graphics and Kotlin runtime so no other screens are upgraded.
+    val backdrop = "io.github.kyant0:backdrop:1.0.1"
+    debugImplementation(backdrop) { isTransitive = false }
+    if (glassPreview) releaseImplementation(backdrop) { isTransitive = false }
 
     implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("androidx.camera:camera-lifecycle:1.7.0")

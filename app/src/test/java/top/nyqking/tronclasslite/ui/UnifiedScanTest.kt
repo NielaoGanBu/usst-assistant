@@ -10,6 +10,30 @@ import top.nyqking.tronclasslite.data.QrRollcallPayload
 import top.nyqking.tronclasslite.data.SessionExpiredException
 
 class UnifiedScanTest {
+    @Test fun liquidDockIsDebugOrExactPreviewOnly() {
+        assertTrue(liquidGlassDockPreviewEnabled(true, "3.3.0", 332))
+        assertTrue(liquidGlassDockPreviewEnabled(false, "3.3.1-preview.333", 333))
+        assertFalse(liquidGlassDockPreviewEnabled(false, "3.3.0", 332))
+        assertFalse(liquidGlassDockPreviewEnabled(false, "3.3.0-beta.1", 332))
+        assertFalse(liquidGlassDockPreviewEnabled(false, "3.3.0-preview.333", 332))
+        assertFalse(liquidGlassDockPreviewEnabled(false, "3.3.0-preview.332-debug", 332))
+    }
+
+    @Test fun dockLensUsesIconCentresAndBoundaries() {
+        val tabs = DockPage.pages(true)
+        fun position(x: Float) = dockLensPointerPosition(x, 100f, tabs.size)
+        for (i in tabs.indices) {
+            val center = 50f + i * 100f
+            assertEquals(i.toFloat(), position(center), .0001f)
+            assertEquals(i, tabs.dragDestination(position(center - 50f)))
+            assertEquals(i, tabs.dragDestination(position(center + 49.9f)))
+        }
+        assertEquals(.5f, position(100f), .0001f)
+        assertEquals(0f, position(-20f), .0001f)
+        assertEquals(2f, position(400f), .0001f)
+        assertEquals(DockPage.Today, tabs[tabs.dragDestination(dockLensPointerPosition(185f - 55f, 766f / 3, 3))])
+    }
+
     @Test fun zoomUsesLensLimitAndAccumulatesBeforeCameraAcknowledgement() {
         val values = mutableListOf<Float>()
         val zoom = ScanZoom()

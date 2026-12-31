@@ -41,6 +41,7 @@ import java.time.Instant
 import top.nyqking.kb.Schedule
 import top.nyqking.kb.ui.CalendarTransition
 import top.nyqking.kb.ui.ClassAttendance
+import top.nyqking.kb.ui.LocalWeekToolbarSurface
 import top.nyqking.kb.ui.SchedulePages
 import top.nyqking.kb.ui.floatingShadow
 import top.nyqking.kb.ui.glassEdge
@@ -102,8 +103,9 @@ internal fun RollcallStrip(app: AppState, live: List<RollcallItem>, another: Boo
     val problem = app.rollcallError != null
     if (!problem && live.isEmpty()) return
     Row(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 16.dp)
-        .floatingShadow(p.dark).clip(CircleShape).background(p.raised)
-        .border(.5.dp, p.glassBorder, CircleShape).glassEdge(p.glassHighlight)
+        .floatingShadow(p.dark).clip(CircleShape)
+        .then(previewDock?.attendance() ?: Modifier.background(p.raised)
+            .border(.5.dp, p.glassBorder, CircleShape).glassEdge(p.glassHighlight))
         .semantics { role = Role.Button; contentDescription = if (problem) "签到同步失败" else "签到，${live.size} 项进行中" }
         .springClickable { if (problem) app.loadRollcalls() else app.quickRollcall(live.singleOrNull()) }
         .heightIn(min = 52.dp).padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
@@ -131,9 +133,9 @@ internal fun RollcallStrip(app: AppState, live: List<RollcallItem>, another: Boo
 private fun DayWeekSwitch(tab: LiteTab, app: AppState, enabled: Boolean) {
     val p = LocalLiteColors.current
     val position by animateDpAsState(if (tab == LiteTab.Today) 2.dp else 50.dp, spring(1f, 260f), label = "day-week")
-    Box(Modifier.background(p.cardAlt, RoundedCornerShape(12.dp))) {
+    Box(previewDock?.calendarSwitch() ?: Modifier.background(p.cardAlt, RoundedCornerShape(12.dp))) {
         Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(position.roundToPx(), 2.dp.roundToPx()) }.size(44.dp).segmentShadow(RoundedCornerShape(10.dp))
-            .background(p.segmentFill, RoundedCornerShape(10.dp)))
+            .background(if (previewGlass) p.segmentFill.copy(.84f) else p.segmentFill, RoundedCornerShape(10.dp)))
         Row {
             listOf(LiteTab.Today, LiteTab.Schedule).forEach { item ->
                 Box(Modifier.size(48.dp).semantics { role = Role.Tab; selected = item == tab }
@@ -269,7 +271,11 @@ internal fun SchoolPage(tab: LiteTab, app: AppState, campus: SchedulePages, brow
                         val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         CalendarTransition(week = tab == LiteTab.Schedule) {
                             states.SaveableStateProvider(tab.name) {
-                                if (tab == LiteTab.Schedule) campus.week(bottom) else campus.today(bottom)
+                                if (tab == LiteTab.Schedule) {
+                                    CompositionLocalProvider(LocalWeekToolbarSurface provides previewDock?.weekToolbar()) {
+                                        campus.week(bottom)
+                                    }
+                                } else campus.today(bottom)
                             }
                         }
                     }

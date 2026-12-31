@@ -579,13 +579,19 @@ internal fun LoadingPaper() {
     }
 }
 
-// Record only the scrolling pager. The two small glass panes sample that layer,
-// so the blur never includes their own labels, icons or touch feedback.
-private class GlassBackdrop(val layer: GraphicsLayer) {
+// Each scrolling source draws once. Floating controls sample a sibling layer
+// which cannot contain their own highlights, labels or touch feedback.
+internal class GlassBackdrop(val layer: GraphicsLayer) {
     var origin by mutableStateOf(Offset.Zero)
+
+    val capture = Modifier.onGloballyPositioned { origin = it.positionInRoot() }
+        .drawWithContent {
+            layer.record { this@drawWithContent.drawContent() }
+            drawLayer(layer)
+        }
 }
 
-private val LocalBackdrop = compositionLocalOf<GlassBackdrop?> { null }
+internal val LocalBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 
 @Composable
 internal fun HomeSurface(protectNavigation: Boolean = true, content: @Composable BoxScope.(Modifier) -> Unit) {
@@ -594,12 +600,7 @@ internal fun HomeSurface(protectNavigation: Boolean = true, content: @Composable
         val layer = rememberGraphicsLayer()
         remember(layer) { GlassBackdrop(layer) }
     } else null
-    val capture = if (backdrop == null) Modifier else Modifier
-        .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
-        .drawWithContent {
-            backdrop.layer.record { this@drawWithContent.drawContent() }
-            drawLayer(backdrop.layer)
-        }
+    val capture = backdrop?.capture ?: Modifier
     CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize()) {
             content(capture)

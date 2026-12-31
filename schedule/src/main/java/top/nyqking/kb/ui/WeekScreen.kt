@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,6 +83,11 @@ import top.nyqking.kb.CourseDraft
 import top.nyqking.kb.CourseEditor
 import top.nyqking.kb.CourseSlot
 import top.nyqking.kb.Schedule
+
+/** Optional host styling for the fixed toolbar. The scrolling grid is its sibling. */
+class WeekToolbarSurface(val grid: Modifier, val bar: Modifier)
+
+val LocalWeekToolbarSurface = compositionLocalOf<WeekToolbarSurface?> { null }
 
 private val SHORT_DAYS = listOf("", "一", "二", "三", "四", "五", "六", "日")
 
@@ -162,6 +168,7 @@ fun WeekScreen(
 ) {
     val colors = LocalKbColors.current
     val density = LocalDensity.current
+    val toolbar = LocalWeekToolbarSurface.current.takeIf { onPickDay != null }
     var controlsHeight by remember(onPickDay != null) { mutableStateOf(if (onPickDay != null) 48.dp else 0.dp) }
     // 长按拖选中的范围（松手后交给 onAddAt）
     var selection by remember { mutableStateOf<CourseSlot?>(null) }
@@ -260,6 +267,7 @@ fun WeekScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .then(toolbar?.grid ?: Modifier)
                 .padding(horizontal = 16.dp),
         ) {
             if (onPickDay == null) {
@@ -533,13 +541,16 @@ fun WeekScreen(
         if (onPickDay != null) {
             val compactActions = density.fontScale > 1.3f
             // 网格可滚到窗口边缘，固定操作栏与 Dock 共用底色，末行能完全滚到两者上方。
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().pointerInput(Unit) {}.drawBehind {
+            val backing = if (toolbar != null) Modifier.padding(horizontal = 8.dp).padding(bottom = bottom)
+                .then(toolbar.bar).padding(horizontal = 8.dp)
+            else Modifier.drawBehind {
                 val fade = 16.dp.toPx()
                 drawRect(
                     Brush.verticalGradient(listOf(colors.bg.copy(alpha = 0f), colors.bg), -fade, 0f),
                     topLeft = Offset(0f, -fade), size = Size(size.width, size.height + fade),
                 )
             }.padding(horizontal = 16.dp).padding(bottom = bottom)
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().pointerInput(Unit) {}.then(backing)
                 .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
@@ -578,7 +589,7 @@ private fun CirclePagerButton(left: Boolean, enabled: Boolean, onClick: () -> Un
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(colors.surface)
+            .background(if (LocalWeekToolbarSurface.current == null) colors.surface else colors.surface.copy(.52f))
             .alpha(if (enabled) 1f else 0.34f)
             .bouncyClick(enabled = enabled, role = Role.Button, pressedScale = 0.94f, onClick = onClick)
             .semantics { contentDescription = if (left) "上一周" else "下一周" },
