@@ -10,7 +10,7 @@
 <p>
   <a href="https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.3.0/TronClass-Lite-3.3.0.apk"><strong>下载 v3.3.0</strong></a> ·
   <a href="https://ywcx.nyqking.top/">产品演示</a> ·
-  <a href="https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.1-preview.334">测试版</a>
+  <a href="https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.1-preview.335">测试版</a>
 </p>
 
 <sub>Android 8.0+ · ARM64 · 非官方客户端</sub>
@@ -151,10 +151,10 @@
 
 ### 可选测试版
 
-**[v3.3.1-preview.334](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.1-preview.334)**（版本码 334）可体验液态玻璃底栏、扫码按钮、日周切换、周课表工具栏和签到条。
+**[v3.3.1-preview.335](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.1-preview.335)**（版本码 335）启用「冰棱」图标，保留液态玻璃底栏、扫码按钮、日周切换、周课表工具栏和签到条。
 
 - **尝试测试版**　在「关于上理助手」开启「接收测试版」（默认关闭）。默认更新源会同时检查两个版本，测试版可跳过。测试版与正式版同包名、同签名，会覆盖当前安装，且可能不稳定，建议[先备份](#隐私与数据)。
-- **回到正式版**　关闭开关只会停止接收测试版，**不会降级**。已安装 334 的用户需等版本码高于 334 的正式版发布后才能覆盖升级。
+- **回到正式版**　关闭开关只会停止接收测试版，**不会降级**。已安装 335 的用户需等版本码高于 335 的正式版发布后才能覆盖升级。
 
 <details>
 <summary>旧版迁移与更新报错 404</summary>
@@ -285,6 +285,7 @@ java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapp
 
 | 版本 | 主要变化 |
 | --- | --- |
+| [3.3.1-preview.335](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.1-preview.335) · 测试 | 更新「冰棱」桌面图标、应用内标志和单色图标 |
 | [3.3.1-preview.334](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.1-preview.334) · 测试 | 液态玻璃底栏、长按拖动切页和扫码按钮 |
 | [3.3.0](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.3.0) · 正式 | 优化课程详情打开速度，修复提醒同步 |
 | [3.2.3](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.2.3) | 改进电费续登，修复底栏下方的显示断层 |
