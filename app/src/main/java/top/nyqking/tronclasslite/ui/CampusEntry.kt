@@ -54,12 +54,12 @@ import top.nyqking.tronclasslite.data.RollcallKind
 
 @Composable
 internal fun CampusMark(size: Dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(26))) {
-        Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.matchParentSize())
-        Image(
-            painterResource(R.drawable.ic_launcher_foreground), null,
-            Modifier.requiredSize(size * 1.42f),
-        )
+    Box(Modifier.size(size).clip(RoundedCornerShape(23))) {
+        // Match the 72dp launcher mask inside the 108dp adaptive icon layers.
+        Box(Modifier.requiredSize(size * 1.5f)) {
+            Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.matchParentSize())
+            Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.matchParentSize())
+        }
     }
 }
 
